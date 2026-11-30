@@ -1,0 +1,80 @@
+{
+  "nota": "Profilo base della visione: le spie di stato, lo schermo letto, l'esito dell'ultima verifica e i due pulsanti. I nomi di variabile consigliati sono quelli che Collegamenti propone al collegamento.",
+  "widget": [
+    {
+      "tipo": "gruppo",
+      "titolo": "Visione",
+      "dentro": [
+        {
+          "tipo": "spia",
+          "segnale": "acceso"
+        },
+        {
+          "tipo": "spia",
+          "segnale": "valido"
+        },
+        {
+          "tipo": "valore",
+          "segnale": "schermo"
+        }
+      ]
+    },
+    {
+      "tipo": "gruppo",
+      "titolo": "Risultato salvato",
+      "dentro": [
+        {
+          "tipo": "spia",
+          "segnale": "risultato_pronto"
+        },
+        {
+          "tipo": "valore",
+          "segnale": "blocco"
+        },
+        {
+          "tipo": "valore",
+          "segnale": "file_risultato"
+        }
+      ]
+    },
+    {
+      "tipo": "gruppo",
+      "titolo": "Ultima verifica",
+      "dentro": [
+        {
+          "tipo": "spia",
+          "segnale": "trovato"
+        },
+        {
+          "tipo": "valore",
+          "segnale": "testo_letto"
+        }
+      ]
+    },
+    {
+      "tipo": "gruppo",
+      "titolo": "Controllo",
+      "direzione": "fila",
+      "dentro": [
+        {
+          "tipo": "pulsante",
+          "azione": "avvia"
+        },
+        {
+          "tipo": "pulsante",
+          "azione": "ferma"
+        }
+      ]
+    }
+  ],
+  "variabili_suggerite": {
+    "acceso": "vision_acceso",
+    "valido": "vision_valido",
+    "schermo": "vision_schermo",
+    "trovato": "vision_trovato",
+    "testo_letto": "vision_testo_letto",
+    "risultato_pronto": "vision_risultato_pronto",
+    "blocco": "vision_blocco",
+    "file_risultato": "vision_file_risultato"
+  }
+}

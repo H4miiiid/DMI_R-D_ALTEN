@@ -1,0 +1,7 @@
+{
+  "name": "dmivision",
+  "version": "1.0.0",
+  "entry": "mdp_connectors.DmiVision.connector",
+  "requires": [],
+  "min_protocol": 1
+}

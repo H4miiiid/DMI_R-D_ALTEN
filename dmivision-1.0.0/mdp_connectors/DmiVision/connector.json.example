@@ -1,0 +1,11 @@
+{
+  "mdp": "ws://127.0.0.1:8000",
+  "connector": "dmivision",
+  "description": "Visione del DMI (lettura dello schermo del treno simulato)",
+  "vision": {
+    "source": "camera",
+    "camera": 0,
+    "width": 1280,
+    "height": 720
+  }
+}

@@ -1,0 +1,150 @@
+[
+  {
+    "id": "vision_control",
+    "name": "Avvio Vision",
+    "component": "vision",
+    "methods": {
+      "avvia": {},
+      "ferma": {}
+    },
+    "default_method": "avvia",
+    "flags": [
+      {
+        "name": "avvia",
+        "label": "Avvia",
+        "method": "avvia",
+        "turns_off": [
+          "ferma"
+        ]
+      },
+      {
+        "name": "ferma",
+        "label": "Ferma",
+        "method": "ferma",
+        "turns_off": [
+          "avvia"
+        ]
+      }
+    ],
+    "pins": {
+      "in": [
+        {
+          "name": "enable",
+          "type": "BOOL",
+          "base": false
+        }
+      ],
+      "out": [
+        {
+          "name": "done",
+          "type": "BOOL",
+          "base": true
+        },
+        {
+          "name": "error",
+          "type": "BOOL",
+          "base": false
+        }
+      ]
+    }
+  },
+  {
+    "id": "vision_check",
+    "name": "Verifica",
+    "component": "vision",
+    "methods": {
+      "verifica_testo": {
+        "testo": "testo",
+        "attesa_s": "attesa_s"
+      },
+      "verifica_icona": {
+        "icona": "icona",
+        "attesa_s": "attesa_s"
+      },
+      "verifica_scenario": {
+        "scenario": "scenario",
+        "attesa_s": "attesa_s"
+      }
+    },
+    "default_method": "verifica_testo",
+    "fields": {
+      "testo": {
+        "label": "Testo"
+      },
+      "icona": {
+        "label": "Icona"
+      },
+      "scenario": {
+        "label": "Scenario"
+      },
+      "attesa_s": {
+        "label": "Attesa massima",
+        "unit": "s",
+        "min": 0
+      }
+    },
+    "flags": [
+      {
+        "name": "per_testo",
+        "label": "Testo",
+        "method": "verifica_testo",
+        "turns_off": [
+          "per_icona",
+          "per_scenario"
+        ]
+      },
+      {
+        "name": "per_icona",
+        "label": "Icona",
+        "method": "verifica_icona",
+        "turns_off": [
+          "per_testo",
+          "per_scenario"
+        ]
+      },
+      {
+        "name": "per_scenario",
+        "label": "Scenario",
+        "method": "verifica_scenario",
+        "turns_off": [
+          "per_testo",
+          "per_icona"
+        ]
+      }
+    ],
+    "pins": {
+      "in": [
+        {
+          "name": "enable",
+          "type": "BOOL",
+          "base": false
+        }
+      ],
+      "out": [
+        {
+          "name": "done",
+          "type": "BOOL",
+          "base": true
+        },
+        {
+          "name": "error",
+          "type": "BOOL",
+          "base": false
+        },
+        {
+          "name": "trovato",
+          "type": "BOOL",
+          "signal": "trovato",
+          "result": true,
+          "base": false
+        },
+        {
+          "name": "testo_letto",
+          "type": "STRING",
+          "signal": "testo_letto",
+          "base": false
+        }
+      ]
+    }
+  }
+]
