@@ -83,20 +83,26 @@ as they are approved, using small modules:
    reliably, keep the affected title unconfirmed and record the ambiguity.
    No title text or known profile is needed to rank the proposals. Keep
    rejected candidates in diagnostics and run OCR only on surviving crops.
-3. **Recognition.** For titles, use crop-only Tesseract for `name`. For buttons,
-   run both crop OCR and template matching where a candidate glyph is present.
-   Use legible label text for text buttons. Use the reviewed template's filename
+3. **Recognition.** Use the recognition-only PP-OCRv6 Tiny model on detected
+   title, button and input-field crops. For buttons, run both crop OCR and
+   template matching where a candidate glyph is present. Use legible label
+   text for text buttons. On a display with a recognized Driver ID title,
+   export the digit alone for numeric keypad labels such as `8tuv`. Use the
+   observed keypad layout to leave nonnumeric reads on numeric cells null.
+   Keep the full reading in diagnostics. Use the reviewed template's filename
    stem for an icon-only button such as the Settings wrench. For conflicting
    text and icon evidence, use a reviewed deterministic rule and leave unclear
    names null. Run template matching alone on `box` regions and put the icon
-   stem in `values`. For `input field`, run crop-only Tesseract for `values`,
-   preserving strings, leading zeros and visible punctuation. Missing or
-   unreliable reads remain null. A box with no supported icon stays a detected
-   box with a null value. Use the V3 template inventory from
-   `dmi_computer_vision/data/icons/`, including the level, mode and power icons
-   as well as `settings.bmp`. Match supported assets against detected crops and
-   export the matching filename stem. The class decides its destination:
-   button matches supply `name` and box matches supply `values`. Use the
+   stem in `values`. Use crop OCR for input-field `values`,
+   preserving strings, leading zeros and visible punctuation. Remove the
+   trailing blinking cursor from the exported field value and retain the raw
+   OCR reading in diagnostics. Missing or unreliable reads remain null. A box
+   with no supported icon stays a detected box with a null value. Use the V3
+   template inventory from `dmi_computer_vision/data/icons/`, including the
+   level, mode and power icons, `settings.bmp`, `close.bmp` and the four arrow
+   templates. Match supported assets against detected crops and export the
+   matching filename stem. Navigation templates apply to buttons. Button
+   matches supply `name` and box matches supply `values`. Use the
    recorded footage to identify which templates can be tested and report
    which icons were actually observed and recognized. A confident Settings
    match produces `settings`. Scope the inventory by version. The existing
@@ -220,8 +226,8 @@ before starting the next step. Follow the handoff rules in
 
 ### V3-I2 — Crop recognition
 
-- Read each surviving title and each detected input field with Tesseract.
-  Evaluate both Tesseract and template matching for buttons and use templates
+- Read each surviving title and each detected input field with PP-OCRv6 Tiny.
+  Evaluate both crop OCR and template matching for buttons and use templates
   alone for boxes. Preserve raw recognition evidence internally and use the
   rules in the capture contract to choose the exported reading.
 - Use the V3 inventory in `dmi_computer_vision/data/icons/` and verify the V1/V2

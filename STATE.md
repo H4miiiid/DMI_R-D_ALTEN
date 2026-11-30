@@ -6,6 +6,42 @@ steps are implemented. Git history retains the earlier detailed handoffs.
 
 ## Resume here
 
+V3-I2 crop recognition — ACCEPTED OFFLINE by the user (2026-11-30), with
+STATE update, commit and push authorized. Recognition-only `PP-OCRv6_tiny_rec`
+reads detected title, button and input-field crops with one FP32 CPU worker
+and batches of eight. V3 templates supply icon button names and box values.
+Driver ID keypad labels export the digit alone (`8tuv` becomes `8`). Input
+fields preserve leading zeros and strip the trailing blinking cursor (`12*_`
+becomes `12`). Raw OCR and match scores remain in diagnostics. Uncertain
+readings stay null. The V3 navigation and Settings templates are excluded
+from the shared V1/V2 inventory.
+
+The six frozen Driver ID, Level and Main recordings supplied 993 frames using
+the verified V3-I1 YOLO26n checkpoint and settings below. The full crop replay
+measured 293.8 ms mean and 359.4 ms P95 per frame for recognition alone.
+The navigation verification reran the detector and reused crop OCR where the
+geometry matched, refreshing OCR on six frames. It named `arrow_up` on
+992/993 frames, `arrow_down` on 991/993 and `close` on 987/993. Both horizontal
+arrows were recognized in two TWINS Train Data samples. Train Data value
+regions lacked detector proposals in the six sampled frames, so those values
+remain unverified. The TWINS Driver ID keypad replay left four unreadable
+numeric crops null.
+
+The accepted previews use high-contrast navigation labels connected to their
+buttons. All six videos preserve native dimensions and presentation times.
+The preview audit found zero overlapping labels across 993 frames. Drawing
+overlays averaged 2.7 ms/frame (3.1 ms P95). All 41 focused V3 tests passed.
+Immutable local evidence under `runs/V3/` includes
+`v3_i2_2026-11-30_paddle_verified/`, `v3_i2_2026-11-30_paddle_keypad_verified/`,
+`v3_i2_2026-11-30_navigation_verified_final/` and
+`v3_i2_2026-11-30_readable_previews/`. Each contains `summary.json`. The final
+preview directory also contains `preview-sheet.png` and the six MP4s. Model
+files, recordings, generated evidence and local tests are supplied separately.
+The tested behavior is observation-only and limited to the recorded inputs.
+V3-I3 five-second capture and JSON is next and requires explicit authorization.
+
+### Accepted V3-I1 handoff
+
 V3-I1 detector and display-scoped title selection — ACCEPTED OFFLINE by the
 user (2026-11-30), with STATE update, commit and push authorized. The V3
 detector analyzes the full frame and retains native boxes for `box`, `button`,
@@ -43,9 +79,8 @@ Immutable local evidence includes `runs/V3/v3_i1_2026-11-30_optimized/`
 (`summary.json`, `preview-sheet.png`, and six MP4s). The checkpoint, dependency
 lock, frozen recordings, generated evidence and local tests are supplied
 separately from the committed code. The replay validates the selected footage.
-New setups, recognition, connector timing and host operation remain outside
-this acceptance. V3 results are observation-only. V3-I2 crop recognition is the
-next planned step and requires explicit implementation authorization.
+New setups, recognition, connector timing and host operation were outside
+V3-I1 acceptance. V3 results are observation-only.
 
 ### Accepted V1/V2 handoff
 

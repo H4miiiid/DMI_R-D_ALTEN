@@ -11,6 +11,8 @@ import numpy as np
 
 ASSET_DIRECTORY = Path(__file__).resolve().parents[4] / "data/icons"
 ASSET_SUFFIXES = {".bmp", ".png", ".jpg", ".jpeg"}
+V3_NAVIGATION_ICONS = frozenset({"arrow_down", "arrow_left", "arrow_right", "arrow_up", "close"})
+V3_ROOT_ICONS = frozenset(Path(f"{name}.bmp") for name in V3_NAVIGATION_ICONS | {"settings"})
 
 
 def recognize_icons(frame: np.ndarray, boxes: dict) -> dict[str, str | None]:
@@ -67,6 +69,8 @@ def _templates() -> dict[str, list[np.ndarray]]:
     templates = {}
     for path in sorted(path for path in ASSET_DIRECTORY.rglob("*")
                        if path.suffix.lower() in ASSET_SUFFIXES
+                       # Navigation and Settings belong to the V3 crop inventory.
+                       and path.relative_to(ASSET_DIRECTORY) not in V3_ROOT_ICONS
                        # Paired white/yellow modes belong to the opt-in SENSE
                        # observer. Keep the accepted generic/TWIN vocabulary.
                        and not ({"box_14", "box_16"} & set(path.relative_to(ASSET_DIRECTORY).parts[:-1]))):
