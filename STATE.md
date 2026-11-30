@@ -1,10 +1,53 @@
 # Current handoff — SENSE vision and robot integration
 
-Updated 2026-11-18. Read `AGENTS.md` and `PLAN.md` for the current phased roadmap and working rules.
+Updated 2026-11-30. Read `AGENTS.md` and `PLAN.md` for the phased roadmap and working rules.
 This file records current facts and approved progress, not a claim that the future
 steps are implemented. Git history retains the earlier detailed handoffs.
 
 ## Resume here
+
+V3-I1 detector and display-scoped title selection — ACCEPTED OFFLINE by the
+user (2026-11-30), with STATE update, commit and push authorized. The V3
+detector analyzes the full frame and retains native boxes for `box`, `button`,
+`input field` and `title`. It exports nearest-whole-pixel `centre_px` values for
+buttons and input fields and keeps full-precision geometry for later projection.
+SENSE uses one measured outer screen boundary. TWINS measures its display
+scopes separately. An eligible title overlaps exactly one verified display by
+at least 80% of its area. Confidence determines the winner, with native box
+coordinates breaking ties. Recorded HUD masks exclude overlay candidates before
+ranking. Rejected title decisions remain in diagnostics.
+
+The fine-tuned YOLO26n checkpoint is `outputs/v3_preflight/models/best_yolo26n.pt`
+with verified SHA-256
+`65133d0c7667e1b20bf3dee7fd1a996491cdefb0fb311953a3eb806e45d8cd17`.
+The pinned CPU replay used 640×640 input, confidence 0.20, NMS IoU 0.45, FP32,
+and one PyTorch inference thread. The six frozen SENSE and TWINS Driver ID,
+Level and Main clips supplied 993 frames. The revised replay selected 993
+titles, excluded all 265 HUD proposals and recovered SENSE Main frame 102.
+All 36,723 native boxes and scores matched the prior V3-I1 replay exactly. Of
+these, 16,552 button or input-field observations exported whole-pixel centres.
+Six midpoint title boxes matched the frozen visual reference points. Tests
+covered tie-breaking, duplicate suppression and two simultaneous TWINS titles.
+All 29 focused and preflight tests passed on the accepted preview revision.
+
+Mean/P95 analysis time was 102.9/110.2 ms on SENSE and 82.0/89.1 ms on TWINS.
+The six full-resolution previews retain source frame counts and presentation
+times. They show all four detected classes and centre dots for buttons and
+fields. Compared with the title-only renderer, drawing averaged an additional
+0.45 ms/frame and drawing plus encoder submission averaged an additional
+0.84 ms/frame. The separate sampled thread benchmark informs future tuning.
+
+Immutable local evidence includes `runs/V3/v3_i1_2026-11-30_optimized/`
+(`summary.json`, `comparison.json`, `verification.json`, and
+`sense-main-frame-102.png`), and `runs/V3/v3_i1_2026-11-30_all_class_previews/`
+(`summary.json`, `preview-sheet.png`, and six MP4s). The checkpoint, dependency
+lock, frozen recordings, generated evidence and local tests are supplied
+separately from the committed code. The replay validates the selected footage.
+New setups, recognition, connector timing and host operation remain outside
+this acceptance. V3 results are observation-only. V3-I2 crop recognition is the
+next planned step and requires explicit implementation authorization.
+
+### Accepted V1/V2 handoff
 
 V2 fixed-setup follow-up — ACCEPTED OFFLINE by the user (2026-11-18),
 with STATE update, commit and push explicitly authorized. Corrected measured Level
