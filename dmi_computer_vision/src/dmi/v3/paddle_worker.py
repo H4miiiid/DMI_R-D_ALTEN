@@ -208,11 +208,9 @@ class PaddleCropWorker(PaddleWorker):
 def _serve_crops(root: Path, send) -> None:
     import cv2
 
-    os.environ["PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK"] = "True"
-    from paddleocr import TextRecognition
+    from .paddle_recognition import PaddleTextRecognizer
 
-    model = TextRecognition(model_name=CROP_MODEL, model_dir=str(root / CROP_MODEL), device="cpu",
-                            cpu_threads=1, enable_mkldnn=False, enable_hpi=False, precision="fp32")
+    model = PaddleTextRecognizer(root / CROP_MODEL, CROP_BATCH_SIZE)
     send({"ready": True})
     while header := sys.stdin.buffer.read(LENGTH.size):
         count, = LENGTH.unpack(header)
@@ -226,8 +224,7 @@ def _serve_crops(root: Path, send) -> None:
             pixels = sys.stdin.buffer.read(height * width)
             gray = np.frombuffer(pixels, dtype=np.uint8).reshape(height, width)
             images.append(cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR))
-        results = model.predict(images, batch_size=CROP_BATCH_SIZE)
-        send({"lines": [(row["rec_text"], float(row["rec_score"])) for row in results]})
+        send({"lines": model.read(images)})
 
 
 def _serve(pair: str, root: Path) -> None:

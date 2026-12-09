@@ -29,7 +29,7 @@ VENDOR_FILES = [
     VISION / "shared/utils/image_ops.py",
     VISION / "shared/mode_observation.py",
     *(VISION / "v3" / f"{name}.py" for name in (
-        "adapters", "capture", "inventory", "locking", "observations", "paddle_worker", "preview",
+        "adapters", "capture", "inventory", "locking", "observations", "paddle_recognition", "paddle_worker", "preview",
         "projection", "recognition", "reduction", "runtime", "snapshot", "sources",
     )),
     SHARED / "acquisition/camera.py",
@@ -54,9 +54,9 @@ def verify(path, expected):
         raise ValueError(f"Hash mismatch: {path}")
 
 
-def stage_runtime(directory):
-    shutil.copyfile(PROJECT / "pyproject.toml", directory / "pyproject.toml")
-    shutil.copyfile(PROJECT / "README.md", directory / "README.md")
+def stage_runtime(directory, project=PROJECT):
+    shutil.copyfile(project / "pyproject.toml", directory / "pyproject.toml")
+    shutil.copyfile(project / "README.md", directory / "README.md")
     package = directory / "dmi_vision_v3"
     package.mkdir()
     for name in ("__init__.py", "cli.py"):
@@ -79,6 +79,16 @@ def stage_runtime(directory):
         shutil.copyfile(path, target)
 
 
+def verified_models(qualification):
+    model_root = Path(qualification["ocr"]["PP-OCRv6 Tiny"]["local_path"])
+    models = {V3_CHECKPOINT: ("models/best_yolo26n.pt", V3_CHECKPOINT_SHA256)}
+    models.update({model_root / CROP_MODEL / name: (f"models/paddle/{CROP_MODEL}/{name}", sha)
+                   for name, sha in CROP_MODEL_SHA256.items()})
+    for path, (_, sha) in models.items():
+        verify(path, sha)
+    return models
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id")
@@ -88,16 +98,11 @@ def main(argv=None):
     release = Path("runs/V3") / args.run_id
     release.mkdir(exist_ok=False)
     qualification = json.loads(QUALIFICATION.read_text())
-    model_root = Path(qualification["ocr"]["PP-OCRv6 Tiny"]["local_path"])
     paddle_env = qualification["environments"]["paddle_ocr_standalone"]
     paddle_lock = Path(paddle_env["requirements"])
     verify(LOCK, LOCK_SHA256)
     verify(paddle_lock, paddle_env["sha256"])
-    models = {V3_CHECKPOINT: ("models/best_yolo26n.pt", V3_CHECKPOINT_SHA256)}
-    models.update({model_root / CROP_MODEL / name: (f"models/paddle/{CROP_MODEL}/{name}", sha)
-                   for name, sha in CROP_MODEL_SHA256.items()})
-    for path, (_, sha) in models.items():
-        verify(path, sha)
+    models = verified_models(qualification)
 
     with TemporaryDirectory(prefix="dmi-v3-wheel-") as work:
         staging = Path(work)

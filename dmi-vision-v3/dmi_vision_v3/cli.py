@@ -12,7 +12,7 @@ def main(argv=None):
     parser.add_argument("--monitor", choices=("SENSE", "TWINS"), required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--detector", type=Path, required=True)
-    parser.add_argument("--ocr-python", type=Path, required=True)
+    parser.add_argument("--ocr-python", type=Path, help="Override the runtime's Python for the OCR worker")
     parser.add_argument("--ocr-models", type=Path, required=True)
     parser.add_argument("--sense-calibration", type=Path, default=Path("calibration/sense.json"))
     args = parser.parse_args(argv)

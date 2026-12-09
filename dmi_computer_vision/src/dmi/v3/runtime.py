@@ -3,6 +3,7 @@
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
+import sys
 from threading import Event, Lock
 from time import monotonic
 
@@ -21,7 +22,7 @@ from .sources import Source, open_frames
 @dataclass(frozen=True)
 class RuntimeConfig:
     detector: Path
-    ocr_python: Path
+    ocr_python: Path | None
     ocr_models: Path
     sense_calibration: Path = DEFAULT_SENSE_CALIBRATION
     seed: int = 13
@@ -62,7 +63,8 @@ class VisionRuntime:
                     self._recognizer.close()
                     self._recognizer = None
                 templates = IconMatcher()
-                worker = PaddleCropWorker(self.config.ocr_python, self.config.ocr_models)
+                python = self.config.ocr_python or Path(sys.executable)
+                worker = PaddleCropWorker(python, self.config.ocr_models)
                 try:
                     worker.read_crops([np.full((48, 96), 255, dtype=np.uint8)], multiline=[False])
                 except BaseException:

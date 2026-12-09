@@ -1,0 +1,82 @@
+[build-system]
+requires = ["setuptools==84.2.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dmi-vision-v3"
+version = "3.0.2"
+description = "Observation-only DMI V3 capture runtime for MDP Link"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "numpy==2.3.5",
+  "opencv-contrib-python==4.10.0.84",
+  "paddleocr==3.7.0",
+  "paddlepaddle==3.3.1",
+  "paddlex==3.7.2",
+  "pyyaml==6.0.2",
+  "torch==2.10.0; sys_platform == 'darwin'",
+  "torch==2.10.0+cpu; sys_platform != 'darwin'",
+  "torchvision==0.25.0; sys_platform == 'darwin'",
+  "torchvision==0.25.0+cpu; sys_platform != 'darwin'",
+  "ultralytics==8.4.191+dmi.1",
+]
+
+[project.scripts]
+dmi-v3-capture = "dmi_vision_v3.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["dmi_vision_v3*"]
+exclude = ["*.data", "*.data.*"]
+
+[tool.setuptools.package-data]
+"dmi_vision_v3._vendor.dmi_computer_vision" = ["data/icons/*.bmp", "data/icons/*/*.bmp", "data/icons/*/*/*.bmp"]
+
+[dependency-groups]
+replay = ["av==16.1.0"]
+
+[tool.uv]
+# Keep compatible transitive versions from the qualified environments while
+# changing the shared native dependencies. Requalify before relaxing these.
+constraint-dependencies = [
+  "bce-python-sdk==0.9.79",
+  "certifi==2026.10.23",
+  "charset-normalizer==3.5.2",
+  "cryptography==50.0.2",
+  "filelock==4.2.12",
+  "fonttools==4.68.0",
+  "hf-xet==1.8.0",
+  "httpcore2==2.16.2",
+  "httpx==0.28.1",
+  "httpx2==2.16.2",
+  "huggingface-hub==2.4.0",
+  "idna==3.20",
+  "modelscope-hub==0.7.1",
+  "packaging==26.3",
+  "pandas==3.1.1",
+  "polars==2.1.0",
+  "pycryptodome==4.5.0",
+  "pydantic==2.14.3",
+  "ultralytics-platform==0.1.117",
+  "wcwidth==0.9.4",
+]
+environments = [
+  "implementation_name == 'cpython' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+  "implementation_name == 'cpython' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "implementation_name == 'cpython' and sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
+required-environments = [
+  "implementation_name == 'cpython' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+  "implementation_name == 'cpython' and sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "implementation_name == 'cpython' and sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
+
+[tool.uv.sources]
+ultralytics = { path = ".wheels/ultralytics-8.4.191+dmi.1-py3-none-any.whl" }
+torch = { index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }
+torchvision = { index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

@@ -34,10 +34,11 @@ def parse_vision(section, base):
         if any(len(box) != 4 or any(type(v) not in (int, float) or not math.isfinite(v) for v in box)
                or not (0 <= box[0] < box[2] and 0 <= box[1] < box[3]) for box in exclusions):
             raise ValueError("Vision.title_exclusions richiede rettangoli [x1, y1, x2, y2].")
+        # Preserve the venv symlink when an older configuration names an interpreter.
+        ocr_python = path(section["ocr_python"], preserve_symlink=True) if "ocr_python" in section else None
         config = RuntimeConfig(
             detector=path(section.get("detector", "models/best_yolo26n.pt")),
-            # A venv's executable is often a symlink to the base Python.
-            ocr_python=path(section.get("ocr_python"), preserve_symlink=True),
+            ocr_python=ocr_python,
             ocr_models=path(section.get("ocr_models", "models/paddle")),
             sense_calibration=path(section.get("sense_calibration", "calibration/sense.json")),
             seed=seed, title_exclusions=exclusions,
