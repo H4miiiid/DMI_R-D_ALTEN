@@ -87,10 +87,10 @@ class UltralyticsDetector:
         self.model = None
 
 
-def load_v3_detector() -> UltralyticsDetector:
+def load_v3_detector(path: Path | None = None) -> UltralyticsDetector:
     """Load the pinned DMI checkpoint with the accepted CPU replay settings."""
     detector = UltralyticsDetector(
-        V3_CHECKPOINT, V3_CHECKPOINT_SHA256, nms=True, quantize=32,
+        V3_CHECKPOINT if path is None else path, V3_CHECKPOINT_SHA256, nms=True, quantize=32,
         kinds={"box": "box", "button": "button", "input field": "field", "title": "title"},
     )
     if detector.classes != V3_CLASSES:

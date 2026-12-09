@@ -1,0 +1,33 @@
+"""Read V3 verification inputs from a single saved snapshot."""
+
+import unicodedata
+
+from dmi_vision_v3 import icon_assets
+
+ICON_NAMES = frozenset(path.stem for path in icon_assets() if path.is_file())
+
+
+def normalize(text):
+    return " ".join("".join(c for c in unicodedata.normalize("NFKD", text)
+                            if not unicodedata.combining(c)).casefold().split())
+
+
+class Saved:
+    def __init__(self, snapshot):
+        self.rows = snapshot["elements"]
+        primary = "sense" if snapshot["monitor_type"] == "SENSE" else "twins_right"
+        self.screen = next((row["name"] for row in self.rows
+                            if row["class"] == "title" and row["display_id"] == primary and row["name"]), "")
+        self.texts = tuple(value for row in self.rows if (value := self._text(row)))
+        self.icons = {value for row in self.rows
+                      if (value := row["values"] if row["class"] == "box"
+                          else row["name"] if row["class"] == "button" else None) in ICON_NAMES}
+
+    @staticmethod
+    def _text(row):
+        kind = row["class"]
+        if kind == "input field":
+            return row["values"]
+        if kind == "title" or (kind == "button" and row["name"] not in ICON_NAMES):
+            return row["name"]
+        return None

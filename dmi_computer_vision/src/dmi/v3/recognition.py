@@ -1,11 +1,13 @@
 """Crop-only text and icon recognition for V3 detector observations."""
 
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter
-from typing import Protocol, Sequence
+from typing import Iterator, Protocol, Sequence
 import math
 import re
+from threading import Event
 
 import cv2
 import numpy as np
@@ -18,12 +20,15 @@ TEXT_MINIMUM = {"title": 0.60, "button": 0.65, "input field": 0.65}
 ICON_MINIMUM = 0.77
 ICON_MARGIN = 0.06
 TRIANGLE_ARROW_MINIMUM = 0.72
+ICON_COLORS = ("neutral", "yellow", "red")
+UNFAMILIAR_BOX_DISPLAY_FRACTION = 0.25
 DRIVER_ID_TITLE = re.compile(r"driver\s*id", re.IGNORECASE)
 KEYPAD_LABEL = re.compile(r"([0-9])(?:\s*[A-Za-z]{1,6})?")
 
 
 class CropOCR(Protocol):
-    def read_crops(self, crops: list[np.ndarray], *, multiline: list[bool]) -> list[list[TextRegion]]: ...
+    def read_crops(self, crops: list[np.ndarray], *, multiline: list[bool], deadline: float | None = None,
+                   stop: Event | None = None) -> list[list[TextRegion]]: ...
     def close(self) -> None: ...
 
 
@@ -34,6 +39,22 @@ class IconEvidence:
     score: float
     runner_up: str | None
     margin: float
+
+
+@dataclass(frozen=True, eq=False)
+class IconGlyph:
+    color: str
+    aspect: float
+    mask: np.ndarray
+    vector: np.ndarray
+
+
+@dataclass(frozen=True, eq=False)
+class UnfamiliarIcon:
+    color: str
+    vector: np.ndarray
+    image: np.ndarray
+    box_px: tuple[int, int, int, int]
 
 
 @dataclass(frozen=True)
@@ -53,6 +74,7 @@ class RecognitionFrame:
     prepare_ms: float
     ocr_ms: float
     templates_ms: float
+    unfamiliar: dict[Element, UnfamiliarIcon] = field(default_factory=dict)
 
 
 def _native_crop(frame: np.ndarray, element: Element) -> tuple[np.ndarray, tuple[int, int, int, int]]:
@@ -143,16 +165,64 @@ def _solid_triangle(prepared: np.ndarray) -> bool:
     return len(cv2.approxPolyDP(contour, 0.045 * cv2.arcLength(contour, True), True)) == 3
 
 
+def icon_assets(root: Path = ASSET_DIRECTORY) -> tuple[Path, ...]:
+    assets = sorted(root.glob("levels/*.bmp")) + sorted(root.glob("modes/*/*.bmp"))
+    assets += [root / "modes/power.bmp", root / "settings.bmp"]
+    assets.extend(path for path in sorted(root.glob("*.bmp")) if path.stem in V3_NAVIGATION_ICONS)
+    return tuple(assets)
+
+
+def _glyphs(crop: np.ndarray, *, include_red: bool) -> Iterator[IconGlyph]:
+    if min(crop.shape[:2]) < 8:
+        return
+    image = _inset(crop, 0.045)
+    neutral = _foreground(image)
+    masks = [("neutral", neutral), ("yellow", _mask(image, True))]
+    if include_red:
+        hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+        red = cv2.inRange(hsv, (0, 100, 80), (10, 255, 255))
+        red |= cv2.inRange(hsv, (170, 100, 80), (179, 255, 255))
+        neutral[red != 0] = 0
+        masks.append(("red", red))
+    for color, mask in masks:
+        _, _, width, height = cv2.boundingRect(mask)
+        area = cv2.countNonZero(mask)
+        # Ignore specks, solid fills and bright edges spanning a box.
+        if (min(width, height) >= 7 and 20 <= area <= 0.88 * width * height
+                and width < 0.98 * image.shape[1]):
+            yield IconGlyph(color, width / height, mask, _normalize(mask))
+
+
+def _clear_glyph(glyphs: tuple[IconGlyph, ...]) -> IconGlyph | None:
+    if len(glyphs) == 1:
+        return glyphs[0]
+    if tuple(glyph.color for glyph in glyphs) != ("neutral", "red"):
+        return None
+    neutral, red = glyphs
+    x1, y1, w1, h1 = cv2.boundingRect(neutral.mask)
+    x2, y2, w2, h2 = cv2.boundingRect(red.mask)
+    width = max(0, min(x1 + w1, x2 + w2) - max(x1, x2))
+    height = max(0, min(y1 + h1, y2 + h2) - max(y1, y2))
+    # Red status icons can use a contrasting white foreground or background.
+    if width * height >= 0.75 * min(w1 * h1, w2 * h2):
+        return red
+    return None
+
+
+def _variants(mask: np.ndarray) -> np.ndarray:
+    return np.array([_normalize(cv2.dilate(mask, np.ones((size, size), np.uint8))) for size in (1, 2, 3)])
+
+
 class IconMatcher:
     """Match native crop silhouettes against the V3 inventory by filename stem."""
 
-    def __init__(self, root: Path = ASSET_DIRECTORY):
-        assets = sorted(root.glob("levels/*.bmp")) + sorted(root.glob("modes/*/*.bmp"))
-        assets += [root / "modes/power.bmp", root / "settings.bmp"]
-        assets.extend(path for path in sorted(root.glob("*.bmp")) if path.stem in V3_NAVIGATION_ICONS)
-        self.assets = tuple(assets)
-        self.templates = {"neutral": [], "yellow": []}
-        if len({path.stem for path in assets}) != len(assets):
+    def __init__(self, root: Path = ASSET_DIRECTORY, *, enrollment_directory: Path | None = None):
+        assets = self.assets = icon_assets(root)
+        self.templates = {color: [] for color in ICON_COLORS}
+        self.enrolled = {color: [] for color in ICON_COLORS}
+        self.enrollment_errors: list[dict[str, str]] = []
+        built_in_ids = {path.stem.casefold() for path in assets}
+        if len(built_in_ids) != len(assets):
             raise ValueError("V3 icon template stems must be unique")
         for path in assets:
             color = "yellow" if path.parent.name == "box_16" else "neutral"
@@ -165,34 +235,53 @@ class IconMatcher:
                 mask = _asset_mask(path)
             if not mask.any():
                 raise ValueError(f"Empty V3 icon asset: {path}")
-            variants = np.array([_normalize(cv2.dilate(mask, np.ones((size, size), np.uint8)))
-                                 for size in (1, 2, 3)])
-            self.templates[color].append((path.stem, _aspect(mask), variants))
+            self.templates[color].append((path.stem, _aspect(mask), _variants(mask)))
+        if enrollment_directory is not None:
+            self._load_enrolled(enrollment_directory, built_in_ids)
+
+    def _load_enrolled(self, directory: Path, built_in_ids: set[str]) -> None:
+        candidates = [path for color in ICON_COLORS for path in sorted((directory / color).glob("*.png"))]
+        counts = Counter(path.stem.casefold() for path in candidates)
+        for path in candidates:
+            color, label = path.parent.name, path.stem
+            if label.casefold() in built_in_ids or counts[label.casefold()] > 1:
+                self.enrollment_errors.append({"path": str(path), "reason": "duplicate_id"})
+                continue
+            try:
+                image = cv2.imread(str(path))
+            except cv2.error:
+                image = None
+            if image is None:
+                self.enrollment_errors.append({"path": str(path), "reason": "unreadable_image"})
+                continue
+            glyph = _clear_glyph(tuple(_glyphs(image, include_red=True)))
+            if glyph is None or glyph.color != color:
+                self.enrollment_errors.append({"path": str(path), "reason": "ambiguous_or_incorrect_color"})
+                continue
+            self.enrolled[color].append((label, glyph.aspect, _variants(glyph.mask)))
 
     def match(self, crop: np.ndarray, *, kind: str = "button") -> tuple[IconEvidence, ...]:
-        if min(crop.shape[:2]) < 8:
-            return ()
-        image = _inset(crop, 0.045)
+        return self.inspect(crop, kind=kind)[0]
+
+    def inspect(self, crop: np.ndarray, *, kind: str) -> tuple[tuple[IconEvidence, ...], IconGlyph | None]:
+        glyphs = tuple(_glyphs(crop, include_red=kind == "box"))
         results = []
-        for color, mask in (("neutral", _foreground(image)), ("yellow", _mask(image, True))):
-            x, y, width, height = cv2.boundingRect(mask)
-            if min(width, height) < 7:
-                continue
-            # Ignore a solid fill or a bright edge extending across the entire crop.
-            area = cv2.countNonZero(mask)
-            if area < 20 or area > 0.88 * width * height or width >= 0.98 * image.shape[1]:
-                continue
-            vector = _normalize(mask)
-            aspect = width / height
-            scores = sorted((float(np.max(variants @ vector)), name)
-                            for name, ratio, variants in self.templates[color]
+        for glyph in glyphs:
+            color = glyph.color
+            templates = self.templates[color]
+            if kind == "box":
+                templates = templates + self.enrolled[color]
+            scores = sorted((float(np.max(variants @ glyph.vector)), name)
+                            for name, ratio, variants in templates
                             if (kind == "button" or name not in V3_NAVIGATION_ICONS)
-                            and 0.60 <= aspect / ratio <= 1.65)
+                            and 0.60 <= glyph.aspect / ratio <= 1.65)
             if scores:
                 score, name = scores[-1]
                 runner_score, runner = scores[-2] if len(scores) > 1 else (-1.0, None)
                 results.append(IconEvidence(color, name, score, runner, score - runner_score))
-        return tuple(results)
+        unfamiliar = _clear_glyph(glyphs) if kind == "box" and all(
+            result.score < ICON_MINIMUM for result in results) else None
+        return tuple(results), unfamiliar
 
 
 def _resolve(kind: str, ocr: tuple[TextRegion, ...], icons: tuple[IconEvidence, ...],
@@ -275,7 +364,8 @@ class CropRecognizer:
         self.icons = icons
 
     def recognize(self, frame: np.ndarray, elements: Sequence[Element], *,
-                  scopes: Sequence[DisplayScope] = ()) -> RecognitionFrame:
+                  scopes: Sequence[DisplayScope] = (), deadline: float | None = None,
+                  stop: Event | None = None) -> RecognitionFrame:
         """Recognize supplied observations after title arbitration."""
         started = perf_counter()
         crops = []
@@ -294,8 +384,9 @@ class CropRecognizer:
                 if kind == "button" and _solid_triangle(prepared):
                     graphics.add(index)
         prepared_at = perf_counter()
+        limits = {} if deadline is None and stop is None else {"deadline": deadline, "stop": stop}
         regions = self.ocr.read_crops([page for _, page, _ in pages],
-                                      multiline=[multiline for _, _, multiline in pages]) if pages else []
+                                      multiline=[multiline for _, _, multiline in pages], **limits) if pages else []
         text = {index: tuple(lines) for (index, _, _), lines in zip(pages, regions, strict=True)}
         recognized_at = perf_counter()
         driver_displays = set()
@@ -309,14 +400,23 @@ class CropRecognizer:
                     # OCR occasionally drops the narrow I. Require a measured keypad in this case.
                     driver_candidates.add(element.display_id)
         contours = {scope.display_id: np.asarray(scope.polygon, dtype=np.float32) for scope in scopes}
+        display_sizes = {display: cv2.boundingRect(contour)[2:] for display, contour in contours.items()}
         numeric_keys = set().union(*(_keypad_digits(elements, contours[display])
                                      for display in driver_displays | driver_candidates if display in contours))
         readings = []
+        unfamiliar = {}
         for index, (element, (crop, bounds)) in enumerate(zip(elements, crops, strict=True)):
             kind = element.native_class
             ocr = text.get(index, ())
-            icons = self.icons.match(crop, kind=kind) if kind in {"button", "box"} else ()
+            icons, glyph = self.icons.inspect(crop, kind=kind) if kind in {"button", "box"} else ((), None)
             name, values, decision = _resolve(kind, ocr, icons, graphic_only=index in graphics)
+            display_size = display_sizes.get(element.display_id)
+            # YOLO also labels large widgets such as the speedometer as boxes.
+            if glyph is not None and display_size is not None and all(
+                    size <= span * UNFAMILIAR_BOX_DISPLAY_FRACTION
+                    for size, span in zip(crop.shape[1::-1], display_size, strict=True)):
+                unfamiliar[element] = UnfamiliarIcon(glyph.color, glyph.vector, crop.copy(), bounds)
+                decision = "unfamiliar_icon"
             if index in numeric_keys and name:
                 if decision == "text" and name[0] in "0123456789":
                     name, decision = name[0], "keypad_digit"
@@ -331,7 +431,7 @@ class CropRecognizer:
                         name, decision = digit[1], "keypad_digit"
             readings.append(Reading(element, bounds, name, values, decision, ocr, icons))
         return RecognitionFrame(tuple(readings), (prepared_at - started) * 1000,
-                                (recognized_at - prepared_at) * 1000, (perf_counter() - recognized_at) * 1000)
+                                (recognized_at - prepared_at) * 1000, (perf_counter() - recognized_at) * 1000, unfamiliar)
 
     def close(self) -> None:
         self.ocr.close()

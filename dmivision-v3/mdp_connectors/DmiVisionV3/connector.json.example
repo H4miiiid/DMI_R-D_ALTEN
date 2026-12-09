@@ -1,0 +1,14 @@
+{
+  "mdp": "ws://127.0.0.1:8000",
+  "connector": "dmivision-v3",
+  "description": "Lettura del DMI V3",
+  "vision": {
+    "source": "file",
+    "file": "recordings/dmi.mp4",
+    "output_dir": "captures",
+    "detector": "models/best_yolo26n.pt",
+    "ocr_python": ".venv-paddle/bin/python",
+    "ocr_models": "models/paddle",
+    "seed": 13
+  }
+}

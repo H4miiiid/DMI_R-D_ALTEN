@@ -1,10 +1,121 @@
 # Current handoff — SENSE vision and robot integration
 
-Updated 2026-11-30. Read `AGENTS.md` and `PLAN.md` for the phased roadmap and working rules.
+Updated 2026-12-02. Read `AGENTS.md` and `PLAN.md` for the phased roadmap and working rules.
 This file records current facts and approved progress, not a claim that the future
 steps are implemented. Git history retains the earlier detailed handoffs.
 
 ## Resume here
+
+V3 unfamiliar-icon capture and enrollment — APPROVED OFFLINE by the user
+(2026-12-02). V3 emits one native PNG for a stable, unfamiliar white, yellow
+or red glyph in a detected status box. A candidate needs two distinct samples
+with the same color and at least 0.90 normalized shape similarity. Candidate
+boxes must occupy at most 25% of the measured display in each dimension to
+exclude the speedometer. The snapshot keeps `values` null and
+`CaptureResult.diagnostics["unfamiliar_icons"]` carries the crop path, frame
+ID, display ID, native box, and color. The operator software owns labeling
+and saves the approved crop as `<label>.png` under `neutral/`, `yellow/` or
+`red/` in `RuntimeConfig.enrollment_directory`. V3 reads that directory at
+the next capture. Operator UI and dynamic Verifica Icona choices are outside
+the approved vision scope.
+
+The verified YOLO26n CPU checkpoint and PP-OCRv6 Tiny replay withheld
+`power` on TWINS Driver ID, exported one crop, and recognized the enrolled
+`operator_power` on six different frames. Both acquisition windows ended at
+5.000 s, with the JSON saved in about 5.06 s. Across six frozen SENSE and
+TWINS clips, 228 elements retained their accepted names, values and native
+geometry, and there were zero unfamiliar-icon prompts. Synthetic frames and
+local artwork verified red, including red-on-white and white-on-red.
+Red recognition on recorded camera footage remains unverified. The focused
+suite passed with tracked assets. With the full local inventory, two legacy
+tests fail because the shared loader rejects `Status/ST_04.bmp`.
+Evidence is in `runs/V3/v3_unfamiliar_2026-12-02_verified/` and
+`runs/V3/v3_unfamiliar_2026-12-02_six_clip_final/`.
+
+The refreshed supervisor handoff is
+`runs/V3/v3_i6_2026-12-02_supervisor_package/DMI-Vision-V3.zip`.
+It includes the latest V3 source and wheel, the unsigned MDP Link connector,
+the pinned models, and setup instructions. The wheel retains version 3.0.0.
+The package checksum audit and all seven mocked connector tests passed.
+With the wheel and connector extracted from the archive, recorded SENSE and
+TWINS Driver ID captures delivered the JSON, preview, and all three Verifica
+checks through a mocked host. They took 5.092 s and 5.100 s to announcement.
+Evidence is in the same handoff directory under `replay_check/verification.json`
+and `package-audit.json`. Actual Main host acceptance remains separate.
+
+### Accepted V3-I5 handoff
+
+V3-I5 TWINS pixel-only output — ACCEPTED OFFLINE by the user (2026-12-01).
+Buttons and input fields export rounded native `centre_px` and null
+`centre_mm`. Boxes and titles omit both centre keys. Explicit monitor
+selection governs the export, including when a SENSE calibration is cached
+on the same capture runner. TWINS calibration reports unavailable and
+requires separately approved reference coordinates.
+
+The three frozen TWINS recordings supplied 30 recognized frames with the
+pinned YOLO26n and PP-OCRv6 Tiny CPU setup. All 51 button or input-field rows
+and 69 box or title rows matched the approved V3-I3 results. There were zero
+SENSE projection calls and zero reads of the existing SENSE map or legacy
+TWINS reference. All 72 focused tests passed. Immutable local evidence is
+`runs/V3/v3_i5_2026-12-01_twins_pixels/` (`verification.json`, `summary.json`,
+`reference-isolation.json` and three compact snapshots).
+
+### Accepted V3-I4 handoff
+
+V3-I4 direct SENSE projection — ACCEPTED OFFLINE by the user (2026-12-01).
+SENSE applies the stored homography directly to the exported, whole-pixel
+`centre_px` of each button and input field. Each `centre_mm` coordinate is
+rounded to one decimal place. The projector loads the configured artifact
+once per runner. It skips registration, refitting and live prechecks. A
+missing or unreadable artifact or invalid projection leaves the affected
+millimetre values null with an error. The results are observation-only.
+
+The saved artifact is
+`dmi_robot_config/local/step10_sense_offline/driver03.candidate.json`, with ID
+`ed8e314bb4f405610ab85672a91fc518021d551a77f47113d6b7ce742804dcbb` and
+SHA-256 `44130453ebe905a46a8d31efbf23ee4fc5f105e2d8882a2ec5b8abc0670667b2`.
+The final outputs came from the approved V3-I3 SENSE Driver ID, Level and
+Main JSON files. All 46 buttons and two input fields projected, and all 96
+coordinate values matched independent matrix evaluation rounded to one
+decimal place. Driver ID button `1` maps from `[1343, 966]` px to
+`[201.1, 363.7]` mm. Projection took 0.40–0.61 ms per snapshot. All 70
+focused tests passed. The input snapshots and calibration artifact were
+verified byte-for-byte. Final evidence is
+`runs/V3/v3_i4_2026-12-01_one_decimal/` (`verification.json` and the three
+SENSE snapshots).
+
+### Accepted V3-I3 handoff
+
+V3-I3 five-second capture and compact JSON — ACCEPTED OFFLINE by the user
+(2026-12-01). The one-shot sampler targets up to ten distinct frames in seeded
+500 ms slots. It discards late recognition replies and atomically saves one
+observation-only snapshot at the deadline or source end. Each object in the
+latest observed display occurrence has one element row. The reducer averages
+consistent native boxes and exports rounded arithmetic-mean centres for buttons
+and input fields. Separate replay diagnostics retain the supporting frames,
+OCR and template readings, occurrence boundaries and geometry jitter.
+
+The six frozen SENSE and TWINS Driver ID, Level and Main clips used the
+accepted YOLO26n and PP-OCRv6 Tiny CPU settings. The five-second source windows
+supplied 8 frames per SENSE clip and 10 per TWINS clip, all recognized.
+Five clips confirmed geometry. The TWINS Level clip moved near the end and
+had too few samples in the new position. In the two paced Driver ID replays,
+acquisition ended at 5.000 s and JSON was ready after 5.014 s (SENSE) and
+5.059 s (TWINS). SENSE recognized 6 of 6 acquired frames. TWINS recognized 9
+of 10, with the last frame contributing only geometry. Snapshots report
+partial because total screen coverage has no independent checklist.
+
+The compact JSON files are 81–94% smaller than the prior replay output.
+Button `1` appears once per Driver ID result, with eight supporting detections
+in each source-window replay. The audit verified 307 element rows across
+eight snapshots. All 63 focused tests passed, including a ten-frame mean,
+EOF, cancellation, and late replies. Immutable local evidence under
+`runs/V3/` is `v3_i3_2026-12-01_compact_recorded_verified/`,
+`v3_i3_2026-12-01_compact_paced_verified/` (both with `summary.json`), and
+`v3_i3_2026-12-01_compact_acceptance/` (`verification.json` and fake-source
+examples).
+
+### Accepted V3-I2 handoff
 
 V3-I2 crop recognition — ACCEPTED OFFLINE by the user (2026-11-30), with
 STATE update, commit and push authorized. Recognition-only `PP-OCRv6_tiny_rec`
@@ -38,7 +149,6 @@ Immutable local evidence under `runs/V3/` includes
 preview directory also contains `preview-sheet.png` and the six MP4s. Model
 files, recordings, generated evidence and local tests are supplied separately.
 The tested behavior is observation-only and limited to the recorded inputs.
-V3-I3 five-second capture and JSON is next and requires explicit authorization.
 
 ### Accepted V3-I1 handoff
 

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=84"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dmi-vision-v3"
+version = "3.0.0"
+description = "Observation-only DMI V3 capture runtime for MDP Link"
+readme = "README.md"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "numpy==2.4.4",
+  "opencv-python==4.13.0.92",
+  "torch==2.10.0",
+  "torchvision==0.25.0",
+  "ultralytics==8.4.191",
+]
+
+[project.scripts]
+dmi-v3-capture = "dmi_vision_v3.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["dmi_vision_v3*"]
+exclude = ["*.data", "*.data.*"]
+
+[tool.setuptools.package-data]
+"dmi_vision_v3._vendor.dmi_computer_vision" = ["data/icons/*.bmp", "data/icons/*/*.bmp", "data/icons/*/*/*.bmp"]

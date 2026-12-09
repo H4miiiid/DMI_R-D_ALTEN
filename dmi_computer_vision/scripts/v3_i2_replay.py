@@ -3,7 +3,7 @@
 import argparse
 from collections import Counter
 from contextlib import ExitStack
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 import json
 import os
 from pathlib import Path
@@ -13,14 +13,14 @@ from time import perf_counter
 import cv2
 import numpy as np
 
-from dmi_computer_vision.scripts.v3_i1_replay import CONTROL_COLORS, RUNS, annotate, verify_video
-from dmi_computer_vision.src.dmi.shared.detection.icons import V3_NAVIGATION_ICONS
+from dmi_computer_vision.scripts.v3_i1_replay import RUNS, annotate, verify_video
 from dmi_computer_vision.src.dmi.shared.output.json_writer import write_record
 from dmi_computer_vision.src.dmi.v3.adapters import V3_CHECKPOINT, V3_CHECKPOINT_SHA256
 from dmi_computer_vision.src.dmi.v3.encoding import AnnotatedVideo
 from dmi_computer_vision.src.dmi.v3.inventory import sha256
 from dmi_computer_vision.src.dmi.v3.observations import DisplayScope, Element, display_scopes, select_titles
 from dmi_computer_vision.src.dmi.v3.paddle_worker import CROP_BATCH_SIZE, CROP_MODEL, CROP_MODEL_SHA256, PaddleCropWorker
+from dmi_computer_vision.src.dmi.v3.preview import draw_labels, place_labels
 from dmi_computer_vision.src.dmi.v3.recognition import (
     CropRecognizer, IconMatcher, ICON_MARGIN, ICON_MINIMUM, TEXT_MINIMUM, TRIANGLE_ARROW_MINIMUM,
 )
@@ -75,98 +75,16 @@ def recognize_record(recognizer, frame, record):
     return {**record, "readings": readings, "recognition_ms": timing}
 
 
-LABEL_FONT = cv2.FONT_HERSHEY_SIMPLEX
-
-
-@dataclass(frozen=True)
-class PreviewLabel:
-    text: str
-    box: tuple[int, int, int, int]
-    anchor: tuple[int, int]
-    origin: tuple[int, int]
-    scale: float
-    stroke: int
-    color: tuple[int, int, int]
-    navigation: bool
-
-
-def _overlap(a, b):
-    return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
-
-
 def preview_labels(record, frame_size):
-    """Place readable badges near native boxes, giving navigation labels first choice."""
-    frame_width, frame_height = frame_size
-    scale_factor = max(0.45, min(1.25, frame_width / 2304))
-    gap = max(4, round(10 * scale_factor))
-    items = []
-    protected = []
-    for reading in record["readings"]:
-        text = reading["name"] or reading["values"]
-        if text and reading["crop_px"]:
-            kind = record["predictions"][reading["prediction_index"]]["class"]
-            box = tuple(reading["crop_px"])
-            navigation = kind == "button" and text in V3_NAVIGATION_ICONS
-            items.append((0 if navigation else 1 if kind == "button" else 2, box, text, kind))
-            x1, y1, x2, y2 = box
-            dx = round((x2 - x1) * 0.20) if kind == "button" else 0
-            dy = round((y2 - y1) * 0.24)
-            protected.append((x1 + dx, y1 + dy, x2 - dx, y2 - dy))
-
-    placed = []
-    # Preserve the source HUD region and the existing legend at the top of the preview.
-    occupied = [(0, 0, frame_width, 46)] if frame_height > 140 else []
-    for priority, (x1, y1, x2, y2), text, kind in sorted(items):
-        navigation = priority == 0
-        label = text.encode("ascii", "replace").decode()
-        scale = scale_factor * (1.40 if navigation else 0.94)
-        stroke = max(1, round(scale_factor * (3 if navigation else 2)))
-        padding = max(3, round(scale_factor * (9 if navigation else 6)))
-        (word_width, word_height), baseline = cv2.getTextSize(label, LABEL_FONT, scale, stroke)
-        if word_width + 2 * padding > frame_width - 4:
-            scale *= (frame_width - 4 - 2 * padding) / word_width
-            (word_width, word_height), baseline = cv2.getTextSize(label, LABEL_FONT, scale, stroke)
-        width, height = word_width + 2 * padding, word_height + baseline + 2 * padding
-        cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-        below = (cx - width // 2, y2 + gap, (cx, y2))
-        above = (cx - width // 2, y1 - height - gap, (cx, y1))
-        left = (x1 - width - gap, cy - height // 2, (x1, cy))
-        right = (x2 + gap, cy - height // 2, (x2, cy))
-        candidates = (left, below, right, above) if navigation and text in {"arrow_up", "arrow_down"} else (
-            below, above, left, right)
-        if priority == 1 and width + 2 * gap <= x2 - x1 and height + 2 * gap <= y2 - y1:
-            candidates = ((x1 + gap, y1 + gap, (x1, y1)), *candidates)
-
-        options = []
-        for index, (x, y, anchor) in enumerate(candidates):
-            x = max(2, min(x, frame_width - width - 2))
-            y = max(2, min(y, frame_height - height - 2))
-            box = (x, y, x + width, y + height)
-            options.append((sum(_overlap(box, other) for other in occupied),
-                            sum(_overlap(box, core) for core in protected), index, box, anchor))
-        _, _, _, box, anchor = min(options)
-        x, y, _, _ = box
-        color = CONTROL_COLORS.get(kind, (90, 255, 70))
-        placed.append(PreviewLabel(label, box, anchor, (x + padding, y + padding + word_height),
-                                   scale, stroke, color, navigation))
-        occupied.append((box[0] - 3, box[1] - 3, box[2] + 3, box[3] + 3))
-    return placed
+    readings = ((tuple(row["crop_px"]), row["name"] or row["values"],
+                 record["predictions"][row["prediction_index"]]["class"])
+                for row in record["readings"] if row["crop_px"] and (row["name"] or row["values"]))
+    return place_labels(readings, frame_size)
 
 
 def preview(frame, record):
     image = annotate(frame, record)
-    labels = preview_labels(record, (image.shape[1], image.shape[0]))
-    for label in labels:
-        left, top, right, bottom = label.box
-        x, y = label.anchor
-        end = (max(left, min(right, x)), max(top, min(bottom, y)))
-        cv2.line(image, label.anchor, end, label.color, 2 if label.navigation else 1, cv2.LINE_AA)
-    for label in reversed(labels):
-        left, top, right, bottom = label.box
-        cv2.rectangle(image, (left, top), (right, bottom), (15, 17, 21), -1)
-        cv2.rectangle(image, (left, top), (right, bottom), label.color, 2 if label.navigation else 1)
-        cv2.putText(image, label.text, label.origin, LABEL_FONT, label.scale, (250, 250, 250),
-                    label.stroke, cv2.LINE_AA)
+    draw_labels(image, preview_labels(record, (image.shape[1], image.shape[0])))
     return image
 
 

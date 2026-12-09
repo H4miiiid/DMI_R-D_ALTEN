@@ -72,7 +72,7 @@ as they are approved, using small modules:
    frame bounds. Retain native bounding boxes for all classes to associate
    detections, crop, and draw annotations. Calculate and export centre points
    only for `button` and `input field`. Round exported `centre_px` coordinates to
-   the nearest whole pixel. Use the full-precision native pixel centres for
+   the nearest whole pixel. For SENSE, use these same rounded coordinates for
    projection in the calibration image basis.
 2. **Title selection.** Keep the highest detector-confidence eligible title
    per observed screen on each frame, with a deterministic tie-break. Use
@@ -110,10 +110,11 @@ as they are approved, using small modules:
    retain their accepted template inventory.
 4. **Sampling.** Start a monotonic five-second acquisition budget at the
    code block's Start action. Use up to ten **distinct** frames by choosing
-   one pseudorandom sampling target in each 500 ms interval. Record the seed,
-   actual frame IDs and capture times. Use a fresh frame at each target,
-   without queuing the whole feed. Keep camera/bridge reads and OCR bounded by
-   the remaining budget. Prepare the detector at connector startup where possible
+   one pseudorandom sampling target in each 500 ms interval. Record the seed in
+   the snapshot and actual frame IDs and capture times in diagnostics. Use a
+   fresh frame at each target, without queuing the whole feed. Keep camera and
+   bridge reads and OCR bounded by the remaining budget. Prepare the detector
+   at connector startup where possible
    and measure cold startup separately. Schedule recognition within the remaining
    budget, batching compatible crops only when measured faster. Record an OCR
    vote only for a distinct frame with a completed read. Report the actual count
@@ -123,16 +124,21 @@ as they are approved, using small modules:
 5. **Reduce to one result per object.** Associate samples by display/page scope,
    detector class and compatible native geometry. Distinct nearby buttons that
    share a name keep distinct IDs. Split or reset tracks on a page or display
-   change and publish the latest coherently observed occurrence. Use median
-   native box edges from consistent detections and derive centres only for
-   buttons and input fields. Report sample counts and geometry jitter. Begin
-   with at least three distinct consistent samples to confirm
-   geometry. For strings/icon IDs, use a strict majority of valid readings with
-   at least two agreeing observations as the initial policy. If a field value
+   change and publish the latest coherently observed occurrence. Average the
+   native box edges from consistent detections. For buttons and input fields,
+   this gives the arithmetic mean of their native centres before rounding.
+   Keep tracks across missed detections within the same occurrence. Strong
+   overlap can preserve identity through detector jitter. Apply the tighter
+   geometry consistency check before averaging. Report sample counts and
+   geometry jitter in diagnostics. Begin with at least three distinct
+   consistent samples to confirm geometry. For strings/icon IDs, use a strict
+   majority of valid readings with at least two agreeing observations as the
+   initial policy. If a field value
    changes, use recent coherent evidence for that value or leave it null.
    Aggregate detector confidence with the median over the supporting
-   detections. Keep OCR/template confidence and evidence separate. Never
-   combine captures, displays, stale observations or distinct occurrences.
+   detections. Keep per-frame detections and OCR/template evidence in
+   diagnostics. Never combine captures, displays, stale observations or
+   distinct occurrences.
 6. **Completion and publication.** Return one snapshot at the deadline or file
    end. Emit available observations as partial when evidence or coverage is
    incomplete, even if the deadline arrives without a confirmed element. Use
@@ -167,10 +173,12 @@ ID, one native `class`, at most one `name` and one `values` reading:
 The example is illustrative. `name` applies to titles and buttons. `values`
 is a string or null and applies to input fields and boxes. Only `button` and
 `input field` rows include `centre_px` and `centre_mm`. On SENSE, project these
-two classes with the configured homography. On TWINS, keep `centre_px` and set
-`centre_mm` to null. Omit both centre keys from `box` and `title` rows. Keep
-native box extents, association, recognition provenance and supporting frame
-IDs in the snapshot or its diagnostic metadata. Include `observation_only`.
+two classes from their exported `centre_px` with the configured homography and
+round each `centre_mm` coordinate to one decimal place. On TWINS, keep
+`centre_px` and set `centre_mm` to null. Omit both centre keys from `box` and
+`title` rows. Keep averaged native box extents in each element row. Keep per-frame readings,
+association and supporting frame IDs in diagnostic metadata outside the saved
+result JSON. Include `observation_only`.
 Confidence, geometry, a name or a projection cannot grant robot authority.
 The block's existing Verifica text, icon and scenario functions read through a
 V3 schema adapter and stay scoped to the saved result.
@@ -183,8 +191,8 @@ V3 schema adapter and stay scoped to the saved result.
   `TapperWare_Flet/dmi_runtime.py` is
   `dmi_robot_config/local/step10_sense_offline/driver03.candidate.json`.
   Resolve the configured artifact and read its existing homography once when
-  loading the projector. For SENSE, apply that matrix directly to each native
-  button or input-field centre and record its calibration ID. Skip live
+  loading the projector. For SENSE, apply that matrix directly to each rounded
+  button or input-field `centre_px` and record its calibration ID. Skip live
   prechecks, alignment/registration, re-fitting and coverage validation before
   conversion. A missing or unreadable matrix or a non-finite projection yields
   null with the relevant error. Keep the existing artifact and V1/V2 lifecycle
@@ -252,6 +260,8 @@ before starting the next step. Follow the handoff rules in
   Round-trip the schema and exercise atomic output and an empty partial result.
   Assert that only buttons and input fields carry either centre key, while
   all four classes keep the geometry needed for tracking and annotation.
+  Verify that one object across ten frames produces one JSON row and that
+  its rounded centre comes from the arithmetic mean of the supporting centres.
   Check that evidence survives only within its capture and occurrence.
 - Report time to first observation, actual sample counts, deadline misses,
   mean/P95 for acquisition, detector, OCR and templates, and wall time to a
@@ -260,12 +270,13 @@ before starting the next step. Follow the handoff rules in
 
 ### V3-I4 — Direct SENSE projection
 
-- Load the operator-tested matrix and project native SENSE button and field
-  centres directly using shared homography math. Keep the existing calibration
-  artifact and its metadata intact.
+- Load the operator-tested matrix and project the rounded SENSE button and field
+  centres directly using shared homography math. Use the approved V3-I3 compact
+  SENSE JSON files for the offline conversion and write the millimetres to new
+  snapshots. Keep the input snapshots and the calibration artifact intact.
 - Compare known input points and their outputs with direct evaluation of the
-  same saved matrix. Test a missing or unreadable artifact and a non-finite
-  projection. Verify that conversion does not depend on a live precheck.
+  same saved matrix, rounded to one decimal place. Test a missing or unreadable
+  artifact and a non-finite projection. Verify that conversion does not depend on a live precheck.
 - Report the calibration ID, source-pixel examples, resulting millimetres and
   any null projections. Keep the result's observation-only status explicit.
 
