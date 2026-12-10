@@ -15,9 +15,17 @@ def normalize(text):
 class Saved:
     def __init__(self, snapshot):
         self.rows = snapshot["elements"]
-        primary = "sense" if snapshot["monitor_type"] == "SENSE" else "twins_right"
-        self.screen = next((row["name"] for row in self.rows
-                            if row["class"] == "title" and row["display_id"] == primary and row["name"]), "")
+        if snapshot.get("schema_version") == 4:
+            profile = snapshot.get("monitor_profile") or {}
+            primary = profile.get("primary_display_id")
+            displays = snapshot.get("display_calibrations", {})
+            if primary is None and len(displays) == 1:
+                primary = next(iter(displays))
+        else:
+            primary = "sense" if snapshot["monitor_type"] == "SENSE" else "twins_right"
+        self.unresolved_primary = primary is None
+        self.screen = next((row["name"] for row in self.rows if primary is not None
+                            and row["class"] == "title" and row["display_id"] == primary and row["name"]), "")
         self.texts = tuple(value for row in self.rows if (value := self._text(row)))
         self.icons = {value for row in self.rows
                       if (value := row["values"] if row["class"] == "box"

@@ -10,14 +10,13 @@ from threading import Event, Lock, Thread
 from time import monotonic
 
 from mdp_link import Component, ConfigError, Connector, action, error, ok, param, run, signal, state
-from dmi_vision_v3 import CaptureBusy, CaptureCancelled, VisionRuntime, icon_assets, jpeg_at_width, thumbnail
+from dmi_vision_v3 import CaptureBusy, CaptureCancelled, VisionRuntime, icon_assets, jpeg_at_width, monitor_name, thumbnail
 from .config import parse_vision
 from .saved import ICON_NAMES, Saved, normalize
 
 NAME = "dmivision-v3"
 VERSION = "3.0.0"
 HERE = Path(__file__).resolve().parent
-MONITORS = ("SENSE", "TWINS")
 SCENARIOS = ("Main", "Driver ID", "Level", "Train Data", "Validate Train Data",
              "Train Data (1/2)", "Train Data (2/2)", "Train Running Number")
 log = logging.getLogger(NAME)
@@ -31,8 +30,9 @@ class Vision(Component):
     capabilities = ["frame_capture"]
     polling_interval_ms = 200
 
-    def __init__(self, source, output, runtime):
+    def __init__(self, source, output, runtime, *, monitor_override=None):
         self._source, self._output, self._runtime = source, output, runtime
+        self._monitor_override = monitor_override
         self._lock = Lock()
         self._epoch = 0
         self._opened = False
@@ -154,12 +154,14 @@ class Vision(Component):
                     "code": "DMIVISION_V3_PROBLEM" if self._warning else "OK",
                     "message": self._warning}
 
-    @action(params=[param("monitor", "STRING", allowed=MONITORS)], timeout_s=10, moves=False,
+    @action(params=[param("monitor", "STRING")], timeout_s=10, moves=False,
             stop_action="ferma", on_link_loss="stop", description="Acquisizione V3 di cinque secondi.")
     def avvia(self, monitor):
         started = monotonic()
-        if monitor not in MONITORS:
-            return error("MONITOR_INVALIDO: selezionare SENSE o TWINS.")
+        try:
+            monitor = monitor_name(self._monitor_override or monitor)
+        except ValueError as exc:
+            return error(f"MONITOR_INVALIDO: {exc}")
         with self._lock:
             if not self._opened:
                 return error("Sessione chiusa.")
@@ -188,7 +190,7 @@ class Vision(Component):
                 self._found, self._text = False, ""
                 if result.snapshot.get("failure"):
                     self._warning = result.snapshot["failure"]
-                elif result.snapshot["calibration"].get("error") and monitor == "SENSE":
+                elif result.snapshot["calibration"].get("error") and result.snapshot["monitor_type"] == "SENSE":
                     self._warning = result.snapshot["calibration"]["error"]
             # The saved file is available even if the host cannot accept its announcement.
             if self.announce_result is not None:
@@ -247,19 +249,21 @@ class Vision(Component):
             timeout_s=5, moves=False, description="Verifica il titolo principale nel JSON salvato.")
     def verifica_scenario(self, scenario, attesa_s=0):
         return self._verify(lambda view: (bool(view.screen) and normalize(view.screen) == normalize(scenario), ""),
-                            "Scenario trovato")
+                            "Scenario trovato", requires_primary=True)
 
     @action(timeout_s=5, moves=False, description="Le verifiche del JSON sono immediate.")
     def interrompi(self):
         return ok("La Verifica del risultato salvato non attende.")
 
-    def _verify(self, check, message, *, writes_text=False):
+    def _verify(self, check, message, *, writes_text=False, requires_primary=False):
         with self._lock:
             self._found = False
             if writes_text:
                 self._text = ""
             if self._view is None:
                 return error("NO_RESULT: usare Avvio Vision V3.")
+            if requires_primary and self._view.unresolved_primary:
+                return ok("Schermo principale non identificato.")
             hit, text = check(self._view)
             self._found = hit
             if writes_text:
@@ -272,7 +276,7 @@ class Vision(Component):
         return jpeg_at_width(picture, max_width)
 
     def test_connection(self):
-        return {"status": "responding", "detail": "dmivision-v3; scegliere SENSE o TWINS in Avvio Vision V3"}
+        return {"status": "responding", "detail": "dmivision-v3; scegliere il nome o ID del monitor in Avvio Vision V3"}
 
 
 def build(config_path, timing=None, *, runtime=None, thumbnails=True):
@@ -283,8 +287,16 @@ def build(config_path, timing=None, *, runtime=None, thumbnails=True):
         raise ConfigError(f"Configurazione non leggibile: {exc}") from exc
     if not isinstance(config, dict) or config.get("connector") != NAME:
         raise ConfigError(f"Il nome del connettore deve essere {NAME}.")
-    source, output, options = parse_vision(config.get("vision"), config_path.parent)
-    vision = Vision(source, output, runtime if runtime is not None else VisionRuntime(options))
+    section = config.get("vision")
+    source, output, options = parse_vision(section, config_path.parent)
+    override = section.get("monitor_override")
+    if override is not None:
+        try:
+            override = monitor_name(override)
+        except ValueError as exc:
+            raise ConfigError(f"Vision.monitor_override: {exc}") from exc
+    vision = Vision(source, output, runtime if runtime is not None else VisionRuntime(options),
+                    monitor_override=override)
     parameters = signature(Connector).parameters
     accepts_extra = any(p.kind == Parameter.VAR_KEYWORD for p in parameters.values())
     assets = {}

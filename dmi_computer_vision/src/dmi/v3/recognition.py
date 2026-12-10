@@ -365,7 +365,7 @@ class CropRecognizer:
 
     def recognize(self, frame: np.ndarray, elements: Sequence[Element], *,
                   scopes: Sequence[DisplayScope] = (), deadline: float | None = None,
-                  stop: Event | None = None) -> RecognitionFrame:
+                  stop: Event | None = None, allow_unassigned_titles: bool = False) -> RecognitionFrame:
         """Recognize supplied observations after title arbitration."""
         started = perf_counter()
         crops = []
@@ -375,7 +375,7 @@ class CropRecognizer:
             kind = element.native_class
             if kind not in {"title", "button", "input field", "box"}:
                 raise ValueError(f"Unexpected V3 class: {kind}")
-            if kind == "title" and element.display_id is None:
+            if kind == "title" and element.display_id is None and not allow_unassigned_titles:
                 raise ValueError("Only selected titles can enter crop recognition")
             crop, bounds = _native_crop(frame, element)
             crops.append((crop, bounds))

@@ -10,11 +10,13 @@ from tempfile import NamedTemporaryFile
 import cv2
 
 from .capture import CAPTURE_SECONDS, INTERVAL_SECONDS, CaptureEnd, Sample, SamplingTarget
+from .calibration_store import ManagedCalibration
 from .observations import Monitor
 from .projection import SenseProjector
 from .reduction import reduce_samples
 
 SCHEMA_VERSION = 3
+GENERIC_SCHEMA_VERSION = 4
 
 
 def _slot(target: SamplingTarget, sample: Sample | None) -> dict:
@@ -51,9 +53,11 @@ def _slot(target: SamplingTarget, sample: Sample | None) -> dict:
 def build_snapshot(capture_id: str, monitor: Monitor, source: dict, detector: dict, seed: int,
                    targets: tuple[SamplingTarget, ...], samples: dict[int, Sample], ending: CaptureEnd,
                    *, paced: bool, sense_projector: SenseProjector | None = None,
-                   crop_directory: Path | None = None) -> tuple[dict, dict]:
+                   crop_directory: Path | None = None, monitor_metadata: dict | None = None,
+                   managed_calibration: ManagedCalibration | None = None) -> tuple[dict, dict]:
     ordered = [samples[index] for index in sorted(samples)]
-    displays, rows, evidence, unfamiliar = reduce_samples(ordered)
+    generic = monitor == "GENERIC"
+    displays, rows, evidence, unfamiliar = reduce_samples(ordered, retain_unassigned=generic)
     counts = Counter(row["class"] for row in rows if row["geometry_confirmed"])
     first_observation = next((sample.detection_offset_seconds for sample in ordered
                               if sample.detection_offset_seconds is not None
@@ -62,7 +66,8 @@ def build_snapshot(capture_id: str, monitor: Monitor, source: dict, detector: di
     if monitor == "SENSE" and sense_projector is not None:
         calibration = sense_projector.apply(rows)
     snapshot = {
-        "schema_version": SCHEMA_VERSION, "capture_id": capture_id, "monitor_type": monitor,
+        "schema_version": GENERIC_SCHEMA_VERSION if generic else SCHEMA_VERSION,
+        "capture_id": capture_id, "monitor_type": monitor,
         "source": source, "observation_only": True, "detector": detector,
         "frame_basis": {"coordinates": "native_pixels", "size": list(ordered[0].frame_size) if ordered else
                         source.get("frame_size"), "rotation_clockwise": 0, "mirror_horizontal": False},
@@ -79,6 +84,26 @@ def build_snapshot(capture_id: str, monitor: Monitor, source: dict, detector: di
                      "time_to_first_observation_ms": first_observation * 1000 if first_observation is not None else None},
         "elements": rows,
     }
+    if generic:
+        identity = monitor_metadata or {"requested": monitor, "profile": None}
+        snapshot["monitor_type"] = identity["requested"]
+        snapshot["monitor_profile"] = identity["profile"]
+        snapshot["detection_mode"] = ("full_frame" if not displays else
+                                      "profile" if identity.get("manual_layout") else "automatic")
+        snapshot["display_calibrations"] = {page["display_id"]: {"status": "unavailable", "id": None}
+                                             for page in displays}
+        if managed_calibration is not None:
+            states = snapshot["display_calibrations"]
+            states.update({key: dict(value) for key, value in managed_calibration.states.items()})
+            if ending.failure:
+                for state in states.values():
+                    state["reason"] = "capture_invalidated"
+            else:
+                managed_calibration.apply(rows, states, ordered)
+            available = [state for state in states.values() if state["status"] == "available"]
+            if available:
+                status = "available" if len(available) == len(states) else "partial"
+                snapshot["calibration"] = {"status": status, "id": available[0]["id"] if len(states) == 1 else None}
     diagnostics = {"capture_id": capture_id, "slots": [_slot(target, samples.get(target.index)) for target in targets],
                    "displays": displays, "element_evidence": evidence, "unfamiliar_icons": []}
     if crop_directory is not None and unfamiliar:

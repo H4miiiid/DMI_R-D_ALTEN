@@ -6,6 +6,12 @@ _MODULES = {
     "CaptureBusy": "capture", "CaptureCancelled": "capture", "CaptureResult": "capture",
     "jpeg_at_width": "preview", "thumbnail": "preview", "icon_assets": "recognition",
     "RuntimeConfig": "runtime", "VisionRuntime": "runtime", "Source": "sources",
+    "MonitorProfiles": "monitor_profiles", "monitor_name": "monitor_profiles",
+    "DisplayScope": "observations",
+    "CalibrationResult": "calibration", "Correspondence": "calibration", "PhysicalFrame": "calibration",
+    "MAX_CHECK_ERROR_MM": "calibration",
+    "fit_calibration": "calibration", "stable_reference": "calibration",
+    "CalibrationSetup": "calibration_store", "CalibrationStore": "calibration_store",
 }
 __all__ = list(_MODULES)
 

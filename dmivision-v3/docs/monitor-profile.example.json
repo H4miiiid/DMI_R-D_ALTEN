@@ -1,0 +1,9 @@
+{
+  "id": "example-monitor",
+  "name": "Example monitor",
+  "primary_display_id": "display-1",
+  "displays": [{
+    "id": "display-1",
+    "polygon": [[0.10, 0.12], [0.90, 0.12], [0.90, 0.88], [0.10, 0.88]]
+  }]
+}

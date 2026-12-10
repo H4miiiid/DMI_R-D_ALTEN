@@ -3,6 +3,7 @@
 from collections import defaultdict
 import csv
 import io
+import os
 from pathlib import Path
 import subprocess
 
@@ -89,6 +90,9 @@ class UltralyticsDetector:
 
 def load_v3_detector(path: Path | None = None) -> UltralyticsDetector:
     """Load the pinned DMI checkpoint with the accepted CPU replay settings."""
+    # This detector uses only verified local weights. Disable Ultralytics'
+    # import-time connectivity probe using its supported offline setting.
+    os.environ.setdefault("YOLO_OFFLINE", "true")
     detector = UltralyticsDetector(
         V3_CHECKPOINT if path is None else path, V3_CHECKPOINT_SHA256, nms=True, quantize=32,
         kinds={"box": "box", "button": "button", "input field": "field", "title": "title"},

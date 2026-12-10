@@ -11,7 +11,8 @@ import tomllib
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from dmi_computer_vision.scripts.build_v3_handoff import (
-    CONNECTOR, CONNECTOR_FILES, PROJECT, QUALIFICATION, digest, stage_runtime, verified_models, verify,
+    CALIBRATION_TOOL_FILES, CONNECTOR, CONNECTOR_FILES, PROJECT, QUALIFICATION, digest, stage_runtime,
+    verified_models, verify,
 )
 from dmi_computer_vision.scripts.repack_v3_ultralytics import VERSION, WHEEL, WHEEL_SHA256
 
@@ -29,6 +30,7 @@ def main():
     release.mkdir(exist_ok=False)
     recipe = subprocess.check_output(
         ["uv", "export", "--project", str(CANDIDATE), "--locked", "--no-emit-project",
+         "--extra", "calibration-tool",
          "--no-emit-package", "ultralytics", "--emit-index-url", "--no-header"],
         text=True,
     )
@@ -62,7 +64,7 @@ def main():
     prior_version = f'VERSION = "{manifest["version"]}"'
     manifest["version"] = version
     with ZipFile(connector, "x", ZIP_DEFLATED) as archive:
-        for name in CONNECTOR_FILES:
+        for name in (*CONNECTOR_FILES, *CALIBRATION_TOOL_FILES):
             if name == "manifest.json":
                 archive.writestr(name, json.dumps(manifest, indent=2) + "\n")
             elif name.endswith("/connector.py"):

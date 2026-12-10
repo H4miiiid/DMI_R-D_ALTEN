@@ -29,7 +29,9 @@ blocks with Italian labels. V2 workflows can continue to select
 
 ## Main blocks
 
-- **Avvia** requires the `monitor` field, either **SENSE** or **TWINS**. Wait
+- **Avvia** takes the monitor name or ID. **SENSE** and **TWINS** keep their
+  built-in behavior. Vision looks up other names in the local profile registry
+  and falls back to pixel-space capture when a profile is unavailable. Wait
   for `motore_pronto` before invoking it. One capture samples up to ten
   frames over five seconds and saves one JSON in `vision.output_dir`.
 - **Ferma** cancels the active acquisition. The most recent saved JSON and its

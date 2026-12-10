@@ -10,7 +10,7 @@ import numpy as np
 
 from .capture import Sample
 from .locking import CENTER_TOLERANCE
-from .observations import Box, DisplayScope, Element, center
+from .observations import Box, DisplayScope, Element, box_iou, center
 from .recognition import Reading, UnfamiliarIcon
 
 GEOMETRY_SAMPLES = 3
@@ -39,14 +39,6 @@ def _display_iou(one: DisplayScope, other: DisplayScope) -> float:
     a, b = (np.asarray(scope.polygon, dtype=np.float32) for scope in (one, other))
     overlap, _ = cv2.intersectConvexConvex(a, b)
     return overlap / (cv2.contourArea(a) + cv2.contourArea(b) - overlap)
-
-
-def _box_iou(one: Box, other: Box) -> float:
-    width = max(0, min(one[2], other[2]) - max(one[0], other[0]))
-    height = max(0, min(one[3], other[3]) - max(one[1], other[1]))
-    overlap = width * height
-    area = (one[2] - one[0]) * (one[3] - one[1]) + (other[2] - other[0]) * (other[3] - other[1])
-    return overlap / (area - overlap) if overlap else 0.0
 
 
 @dataclass(frozen=True)
@@ -146,7 +138,7 @@ def _layout(readings: list[Reading]) -> list[tuple[str, Box]]:
 
 @dataclass
 class Occurrence:
-    scope: DisplayScope
+    scope: DisplayScope | None
     start_frame: int
     end_frame: int
     boundary_reason: str
@@ -154,8 +146,9 @@ class Occurrence:
     layout: list[tuple[str, Box]] = field(default_factory=list)
     tracks: list[Track] = field(default_factory=list)
 
-    def boundary(self, scope: DisplayScope, title: Reading | None, layout: list[tuple[str, Box]]) -> str | None:
-        if _display_iou(self.scope, scope) < MINIMUM_DISPLAY_IOU:
+    def boundary(self, scope: DisplayScope | None, title: Reading | None,
+                 layout: list[tuple[str, Box]]) -> str | None:
+        if self.scope is not None and scope is not None and _display_iou(self.scope, scope) < MINIMUM_DISPLAY_IOU:
             return "display_changed"
         old_title = self.title
         if title is not None and old_title is not None:
@@ -182,7 +175,7 @@ class Occurrence:
             [offset for offset, (latest, box) in enumerate(references)
              if latest.native_class == reading.element.native_class
              and (_compatible(box, reading.element.box, latest.native_class)
-                  or _box_iou(latest.box, reading.element.box) >= MINIMUM_TRACK_IOU)]
+                  or box_iou(latest.box, reading.element.box) >= MINIMUM_TRACK_IOU)]
             for reading in readings
         ]
         claims = Counter(offset for matches in candidates for offset in matches)
@@ -200,10 +193,11 @@ class Occurrence:
         self.tracks.extend(new_tracks)
 
 
-def reduce_samples(samples: list[Sample]) -> tuple[
+def reduce_samples(samples: list[Sample], *, retain_unassigned: bool = False) -> tuple[
     list[dict], list[dict], list[dict], dict[str, tuple[int, UnfamiliarIcon]]
 ]:
-    current: dict[str, Occurrence] = {}
+    current: dict[str | None, Occurrence] = {}
+    previous_displays = set()
     index = -1
     for sample in samples:
         analysis = sample.analysis
@@ -213,11 +207,20 @@ def reduce_samples(samples: list[Sample]) -> tuple[
         selected = {decision.display_id for decision in analysis.title_decisions if decision.status == "selected"}
         ambiguous = {display for decision in analysis.title_decisions if decision.status == "ambiguous_scope"
                      for display in decision.matching_displays} - selected
-        scopes = {scope.display_id: scope for scope in analysis.scopes if scope.display_id not in ambiguous}
+        scopes: dict[str | None, DisplayScope | None] = {
+            scope.display_id: scope for scope in analysis.scopes if retain_unassigned or scope.display_id not in ambiguous
+        }
+        if retain_unassigned:
+            if previous_displays != scopes.keys():
+                current.clear()
+            previous_displays = set(scopes)
+            scopes[None] = None
         current = {key: occurrence for key, occurrence in current.items() if key in scopes}
         for key, scope in scopes.items():
             readings = [reading for reading in analysis.readings if reading.element.display_id == key]
-            title = next((reading for reading in readings if reading.element.native_class == "title"), None)
+            # Unassigned titles can belong to different displays on the same frame.
+            title = next((reading for reading in readings if reading.element.native_class == "title"),
+                         None) if key is not None else None
             layout = _layout(readings)
             occurrence = current.get(key)
             boundary = "scope_observed" if occurrence is None else occurrence.boundary(scope, title, layout)
@@ -231,11 +234,12 @@ def reduce_samples(samples: list[Sample]) -> tuple[
 
     pages, rows, evidence = [], [], []
     unfamiliar = {}
-    for display_id, occurrence in sorted(current.items()):
-        occurrence_id = f"{display_id}_{occurrence.start_frame}"
-        pages.append({"display_id": display_id, "occurrence_id": occurrence_id,
-                      "first_frame_id": occurrence.start_frame, "last_frame_id": occurrence.end_frame,
-                      "boundary_reason": occurrence.boundary_reason})
+    for display_id, occurrence in sorted(current.items(), key=lambda item: (item[0] is None, item[0] or "")):
+        occurrence_id = f"{display_id or 'unassigned'}_{occurrence.start_frame}"
+        if display_id is not None:
+            pages.append({"display_id": display_id, "occurrence_id": occurrence_id,
+                          "first_frame_id": occurrence.start_frame, "last_frame_id": occurrence.end_frame,
+                          "boundary_reason": occurrence.boundary_reason})
         for track in occurrence.tracks:
             row, support, crop = track.record(index)
             element_id = f"element_{len(rows) + 1:03}"

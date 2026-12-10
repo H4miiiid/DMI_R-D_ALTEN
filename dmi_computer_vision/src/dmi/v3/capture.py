@@ -16,9 +16,12 @@ import cv2
 import numpy as np
 
 from .adapters import UltralyticsDetector
+from .calibration_store import ManagedCalibration
+from .monitor_profiles import MonitorProfile
 from .observations import (TITLE_DISPLAY_COVERAGE, Box, DisplayScope, Element, ImageTransform, Monitor,
-                           TitleDecision, _box_polygon, display_scopes, select_titles)
-from .projection import DEFAULT_SENSE_CALIBRATION, SenseProjector
+                           TitleDecision, _box_polygon, automatic_display_scopes, box_iou, display_scopes,
+                           select_titles)
+from .projection import SenseProjector
 from .recognition import CropRecognizer, Reading, UnfamiliarIcon
 
 CAPTURE_SECONDS = 5.0
@@ -72,6 +75,7 @@ class Analysis:
     timing_ms: dict[str, float] = field(default_factory=dict)
     title_proposals: dict[int, Element] = field(default_factory=dict)
     unfamiliar: dict[Element, UnfamiliarIcon] = field(default_factory=dict)
+    alignment: dict[str, float | str] = field(default_factory=dict)
 
 
 class Analyzer(Protocol):
@@ -84,9 +88,32 @@ class CaptureAnalyzer:
     """Use the accepted detector, title arbitration and crop recognizer."""
 
     def __init__(self, detector: UltralyticsDetector, recognizer: CropRecognizer, monitor: Monitor,
-                 *, exclusions: Sequence[Box] = ()):
+                 *, exclusions: Sequence[Box] = (), profile: MonitorProfile | None = None,
+                 calibration: ManagedCalibration | None = None):
         self.detector, self.recognizer, self.monitor = detector, recognizer, monitor
         self.exclusions = tuple(exclusions)
+        self.profile = profile
+        self.calibration = calibration
+        self._previous_scopes: tuple[DisplayScope, ...] = ()
+        self._confirmed_count = None
+
+    def _scopes(self, image):
+        if self.monitor != "GENERIC":
+            return display_scopes(image, self.monitor)
+        if self.profile is not None and self.profile.displays:
+            height, width = image.shape[:2]
+            return self.profile.native_scopes(width, height), {"path": "profile"}
+        candidates = automatic_display_scopes(image)
+        previous, self._previous_scopes = self._previous_scopes, candidates
+        if candidates and len(previous) == len(candidates) and self._confirmed_count in (None, len(candidates)):
+            def bounds(scope):
+                x, y = zip(*scope.polygon)
+                return min(x), min(y), max(x), max(y)
+
+            if all(box_iou(bounds(a), bounds(b)) >= 0.90 for a, b in zip(previous, candidates, strict=True)):
+                self._confirmed_count = len(candidates)
+                return candidates, {"path": "automatic"}
+        return (), {"path": "full_frame", "reason": "unconfirmed_geometry"}
 
     def analyze(self, image: np.ndarray, deadline: float, stop: Event,
                 on_detection: Callable[[Analysis], None]) -> Analysis:
@@ -95,8 +122,10 @@ class CaptureAnalyzer:
         detected = monotonic()
         if detected >= deadline or stop.is_set():
             raise TimeoutError("Detector completed after the capture budget")
-        scopes, diagnostics = display_scopes(image, self.monitor)
-        selected = select_titles(detection.predictions, scopes, exclusions=self.exclusions)
+        scopes, diagnostics = self._scopes(image)
+        generic = self.monitor == "GENERIC"
+        selected = select_titles(detection.predictions, scopes, exclusions=self.exclusions,
+                                 retain_unassigned=generic)
         contours = {scope.display_id: np.asarray(scope.polygon, dtype=np.float32) for scope in scopes}
         elements = []
         for element in selected.elements:
@@ -113,10 +142,13 @@ class CaptureAnalyzer:
             {"detector": (detected - started) * 1000, "display_and_title": (monotonic() - detected) * 1000},
             {item.prediction_index: detection.predictions[item.prediction_index] for item in selected.decisions},
         )
+        if self.calibration is not None and self.calibration.records:
+            analysis = replace(analysis, alignment=self.calibration.observe(image))
         on_detection(analysis)
         if monotonic() >= deadline or stop.is_set():
             raise TimeoutError("No capture budget remains for crop recognition")
-        recognized = self.recognizer.recognize(image, elements, scopes=scopes, deadline=deadline, stop=stop)
+        recognized = self.recognizer.recognize(image, elements, scopes=scopes, deadline=deadline, stop=stop,
+                                               allow_unassigned_titles=generic)
         return replace(analysis, readings=recognized.readings, unfamiliar=recognized.unfamiliar,
                        timing_ms={**analysis.timing_ms, "prepare": recognized.prepare_ms,
                                   "ocr": recognized.ocr_ms, "templates": recognized.templates_ms})
@@ -254,7 +286,7 @@ class CaptureResult:
 class CaptureRunner:
     """Collect independently of native calls and serialize one result per Start."""
 
-    def __init__(self, *, sense_calibration_path: str | Path = DEFAULT_SENSE_CALIBRATION):
+    def __init__(self, *, sense_calibration_path: str | Path | None = None):
         self._lock = Lock()
         self._generation: _Generation | None = None
         self._sense_calibration_path = sense_calibration_path
@@ -284,10 +316,11 @@ class CaptureRunner:
             analyzer: Callable[[], AbstractContextManager[Analyzer]], output_dir: Path, *,
             monitor: Monitor, source_metadata: dict, detector_metadata: dict, seed: int,
             paced: bool, cancel_event: Event | None = None, preview: bool = False,
-            started_at: float | None = None) -> CaptureResult:
+            started_at: float | None = None, monitor_metadata: dict | None = None,
+            calibration: ManagedCalibration | None = None) -> CaptureResult:
         from .snapshot import build_snapshot, stage_snapshot
 
-        if monitor not in {"SENSE", "TWINS"}:
+        if monitor not in {"SENSE", "TWINS", "GENERIC"}:
             raise ValueError(f"Unsupported monitor type: {monitor}")
         output_dir = Path(output_dir)
         with self._lock:
@@ -356,12 +389,13 @@ class CaptureRunner:
             if cancelled():
                 raise CaptureCancelled("Capture cancelled before publication")
             reduction_started = monotonic()
-            if monitor == "SENSE" and self._sense_projector is None:
+            if monitor == "SENSE" and self._sense_calibration_path is not None and self._sense_projector is None:
                 self._sense_projector = SenseProjector.load(self._sense_calibration_path)
             snapshot, diagnostics = build_snapshot(capture_id, monitor, source_metadata, detector_metadata,
                                                     seed, targets, samples, ending, paced=paced,
                                                     sense_projector=self._sense_projector,
-                                                    crop_directory=crop_directory)
+                                                    crop_directory=crop_directory, monitor_metadata=monitor_metadata,
+                                                    managed_calibration=calibration)
             path = output_dir / f"dmi_{capture_id}.json"
             serialization_started = monotonic()
             with stage_snapshot(path, snapshot) as staged:

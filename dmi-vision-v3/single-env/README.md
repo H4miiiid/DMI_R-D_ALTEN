@@ -1,6 +1,6 @@
 # DMI Vision V3 single-environment candidate
 
-The 3.0.2 candidate runs YOLO26n and the PP-OCRv6 Tiny worker in one CPython
+The 3.1.0rc4 candidate runs YOLO26n and the PP-OCRv6 Tiny worker in one CPython
 3.13 environment. It uses NumPy 2.3.5, PyYAML 6.0.2 and a single OpenCV
 provider, opencv-contrib-python 4.10.0.84. OCR keeps its process boundary and
 starts with the runtime's interpreter. Existing configurations can still name
@@ -83,6 +83,123 @@ For a recorded check in the installed environment:
 dmi-v3-capture --file recording.mp4 --monitor TWINS --output-dir captures \
   --detector models/best_yolo26n.pt --ocr-models models/paddle
 ```
+
+## Monitor selection
+
+Use the existing Avvia monitor field or `--monitor` to enter a monitor name or
+ID. Vision looks it up at the start of each capture. With no profile, Vision
+still captures in pixels. The selected name appears in `monitor_type`. Schema
+v4 reports the resolved profile, detection mode, and per-display calibration
+status. Full-frame detections can have `display_id: null`. SENSE and TWINS
+retain their built-in behavior and schema v3.
+
+Save a monitor profile in a JSON document such as `cab-a.json`.
+
+```json
+{
+  "id": "cab-a",
+  "name": "Cab A",
+  "displays": [
+    {"id": "main", "polygon": [[0.10, 0.12], [0.90, 0.12], [0.90, 0.88], [0.10, 0.88]]}
+  ],
+  "primary_display_id": "main"
+}
+```
+
+```sh
+dmi-v3-register-monitor --database monitor-profiles.sqlite3 cab-a.json
+```
+
+Coordinates are fractions of the captured image. Use distinct display IDs and
+non-overlapping polygons for a multi-display profile. An empty display list
+lets Vision propose boundaries from the recording. Keep the profile ID
+when renaming it or revising its layout. The connector reads
+`vision.profile_database` relative to its configuration file. Set
+`vision.monitor_override` only for a host that cannot send the monitor name
+through Avvia. The override applies to that connector instance's existing
+Avvia action. Dynamic picker behavior requires testing in Main.
+
+## Managed calibration
+
+The connector reads managed calibrations from `vision.profile_database`.
+Configure `vision.calibration_setup` with the current setup, camera and lens
+IDs, `source_id`, native `resolution`, `crop` (or null), `zoom`, and the
+physical frame's ID, origin, and axis directions. Source IDs use the actual
+capture source, such as `camera:0`. Use the same setup values when enrolling
+the calibration through `CalibrationStore.save`.
+
+Enroll four well-spread, stationary landmarks fixed to the physical reference.
+Vision checks them in each sampled frame before supplying millimetres. Use
+`CalibrationStore.invalidate` when the physical origin, lens settings, or
+mount changes in a way that cannot be verified in the image. Align the setup
+configuration with the actual hardware before enrolling again.
+
+`vision.alignment_change_threshold_mm` defaults to 5 mm. The independent
+accuracy gate remains 3 mm and can require revalidation for smaller shifts.
+Pixels remain available while evidence for a display is missing or stale.
+Set `vision.legacy_sense_fixed_setup` to true only for the approved fixed
+SENSE setup when using its legacy matrix. On the recorded CLI, use
+`--legacy-sense-fixed-setup` with `--sense-calibration`.
+
+## Calibration Manager
+
+The unsigned connector archive includes the Calibration Manager, its local
+HTML Canvas interface, and a loopback launcher. The native wheelhouse includes
+the locked web dependencies. Install the wheelhouse using the pip procedure
+above. For development, add `--extra calibration-tool` to the locked uv sync.
+
+With the connector archive extracted, run from its root using the connector's
+Python 3.13 environment:
+
+```sh
+python -m mdp_connectors.DmiVisionV3.calibration_tool --config /path/to/connector.json --port 8765
+```
+
+Open `http://127.0.0.1:8765/` and stop the process with Ctrl+C. The manager
+reads `vision.calibration_setup` and resolves the model and SQLite paths from
+the same configuration used by Avvia. The setup must describe the configured
+source and original camera image dimensions. Use a separate config and
+database for practice or regression tests. Use a registered monitor's name or
+ID with Avvia. The existing SENSE and TWINS names remain legacy selectors.
+
+1. Upload native PNG or JPEG camera frames from the same fixed setup. Start
+   with three different UI screens. The tool uses YOLO26n, PP-OCRv6 Tiny and the
+   V3 template matcher without opening a camera. Uploaded frames and draft
+   points are session data. The profile and calibration revisions persist in SQLite.
+2. Load a monitor profile by name or ID, or mark the display corners in perimeter
+   order and save its boundary. Mark each display separately for a two-display
+   profile and select the display being calibrated.
+3. Select detected centres, refine their native pixel coordinates as needed, and
+   enter the measured X and Y in the configured physical frame. A starting split
+   is eight fit points and four independent checks, spread across the display.
+   The fit requires at least four points and the check set at least three. Keep
+   checks inside the fit hull and measure different locations across all images.
+4. Mark four stationary, distinctive landmarks on the measured plane, visible in
+   every measurement frame. Confirm the setup, then choose the maximum evaluation
+   error and run the evaluation. The tool shows mean, median, RMSE, maximum and
+   individual errors. The default **5 mm evaluation limit** is separate from the
+   **3 mm operational accuracy gate** and the configurable alignment-change
+   threshold. An evaluation above 3 mm stays in history and cannot supersede an
+   operational calibration. Failed evaluations never activate. A saved operational
+   calibration is still subject to the source, layout and alignment checks in Avvia.
+
+The local tool accepts up to 12 images per process, up to 9 megapixels and
+16 MiB per upload, and up to 100 correspondences per evaluation. It uses
+in-process state intended for one operator. Stop and restart to clear loaded
+images and drafts.
+
+### MDP external-tool launcher
+
+The available protocol-v1 MDP Link SDK documents connector actions and file
+delivery. The external-tool registration adapter needs the current Main and
+SDK versions, the external-tool specification and one working example package.
+Confirm the manifest fields, entry command, interpreter selection and working
+directory, shared settings and persistent path, host-assigned ports, readiness,
+URL routing and authentication, stop semantics, signing and dependency
+installation. The Calibration Manager accepts uploaded images.
+The application serves its own assets offline and the loopback launcher exposes
+`GET /health` for local checks. Host registration and launch require validation
+against the actual MDP contract before integration.
 
 ## Qualification
 

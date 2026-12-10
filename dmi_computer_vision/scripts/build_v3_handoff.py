@@ -29,11 +29,17 @@ VENDOR_FILES = [
     VISION / "shared/utils/image_ops.py",
     VISION / "shared/mode_observation.py",
     *(VISION / "v3" / f"{name}.py" for name in (
-        "adapters", "capture", "inventory", "locking", "observations", "paddle_recognition", "paddle_worker", "preview",
+        "adapters", "calibration", "calibration_store", "capture", "inventory", "locking", "monitor_profiles", "observations",
+        "paddle_recognition", "paddle_worker", "preview",
         "projection", "recognition", "reduction", "runtime", "snapshot", "sources",
     )),
     SHARED / "acquisition/camera.py",
     SHARED / "calibration/calibration.py",
+]
+CALIBRATION_TOOL_FILES = [
+    "mdp_connectors/DmiVisionV3/calibration_tool/" + name for name in (
+        "__init__.py", "__main__.py", "app.py", "static/index.html", "static/tool.css", "static/tool.js",
+    )
 ]
 CONNECTOR_FILES = [
     "README.md", "manifest.json", "mdp_connectors/__init__.py",

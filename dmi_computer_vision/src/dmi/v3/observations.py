@@ -9,7 +9,7 @@ import numpy as np
 
 Box = tuple[float, float, float, float]
 Point = tuple[float, float]
-Monitor = Literal["SENSE", "TWINS"]
+Monitor = Literal["SENSE", "TWINS", "GENERIC"]
 TITLE_DISPLAY_COVERAGE = 0.80
 SENSE_SCOPE_EDGE = 512
 SENSE_SCOPE_RETRY_EDGE = 960
@@ -173,6 +173,8 @@ def _measure_display_scopes(frame: np.ndarray, monitor: Monitor,
 
 def display_scopes(frame: np.ndarray, monitor: Monitor) -> tuple[tuple[DisplayScope, ...], dict[str, str]]:
     """Measure current-frame display boundaries and return native-pixel scopes."""
+    if monitor == "GENERIC":
+        return (), {"path": "full_frame", "reason": "unassigned_geometry"}
     if monitor not in {"SENSE", "TWINS"}:
         raise ValueError(f"Unsupported monitor type: {monitor}")
     native_edge = max(frame.shape[:2])
@@ -188,6 +190,37 @@ def display_scopes(frame: np.ndarray, monitor: Monitor) -> tuple[tuple[DisplaySc
     return scopes, diagnostics
 
 
+def automatic_display_scopes(frame: np.ndarray) -> tuple[DisplayScope, ...]:
+    """Propose well-contained, nonoverlapping quadrilaterals in native pixels."""
+    height, width = frame.shape[:2]
+    scale = min(1.0, 512 / max(height, width))
+    size = (max(1, round(width * scale)), max(1, round(height * scale)))
+    small = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+    edges = cv2.Canny(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), 50, 150)
+    contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    candidates = []
+    for contour in sorted(contours, key=cv2.contourArea, reverse=True):
+        area = cv2.contourArea(contour)
+        if area < 0.08 * size[0] * size[1]:
+            break
+        corners = cv2.approxPolyDP(contour, 0.02 * cv2.arcLength(contour, True), True)
+        if len(corners) != 4 or not cv2.isContourConvex(corners):
+            continue
+        x, y, w, h = cv2.boundingRect(corners)
+        if x <= 2 or y <= 2 or x + w >= size[0] - 2 or y + h >= size[1] - 2 or area < 0.65 * w * h:
+            continue
+        polygon = corners.reshape(4, 2).astype(np.float32)
+        box = (x, y, x + w, y + h)
+        if any(box_iou(box, other) >= 0.85 for other, _ in candidates):
+            continue
+        if any(cv2.intersectConvexConvex(polygon, prior)[0] > 1 for _, prior in candidates):
+            return ()
+        candidates.append((box, polygon))
+    ratio = np.array([width / size[0], height / size[1]])
+    return tuple(DisplayScope(f"auto_{index:02}", tuple(map(tuple, ((polygon + 0.5) * ratio - 0.5).tolist())))
+                 for index, (_, polygon) in enumerate(sorted(candidates, key=lambda item: item[0]), 1))
+
+
 def _box_polygon(box: Box) -> np.ndarray:
     left, top, right, bottom = box
     return np.asarray(((left, top), (right, top), (right, bottom), (left, bottom)), dtype=np.float32)
@@ -198,8 +231,45 @@ def _overlaps(box: Box, other: Box) -> bool:
             and max(box[1], other[1]) < min(box[3], other[3]))
 
 
+def box_iou(one: Box, other: Box) -> float:
+    width = max(0, min(one[2], other[2]) - max(one[0], other[0]))
+    height = max(0, min(one[3], other[3]) - max(one[1], other[1]))
+    overlap = width * height
+    area = (one[2] - one[0]) * (one[3] - one[1]) + (other[2] - other[0]) * (other[3] - other[1])
+    return overlap / (area - overlap) if overlap else 0.0
+
+
+def select_unassigned_titles(predictions: Sequence[Element], *,
+                             exclusions: Sequence[Box] = ()) -> TitleSelection:
+    """Keep distinct title proposals when no screen membership is known."""
+    ranked = []
+    decisions = {}
+    for index, element in enumerate(predictions):
+        if element.native_class != "title":
+            continue
+        if any(_overlaps(element.box, exclusion) for exclusion in exclusions):
+            decisions[index] = TitleDecision(index, "excluded_overlay")
+            continue
+        score = element.detection_confidence
+        if score is None or not math.isfinite(score):
+            decisions[index] = TitleDecision(index, "invalid_confidence")
+            continue
+        ranked.append((-score, element.box, index))
+
+    kept = {}
+    for _, box, index in sorted(ranked):
+        if any(box_iou(box, other.box) >= 0.5 for other in kept.values()):
+            decisions[index] = TitleDecision(index, "duplicate_title")
+        else:
+            kept[index] = replace(predictions[index], display_id=None)
+            decisions[index] = TitleDecision(index, "selected")
+    elements = tuple(kept.get(index, element) for index, element in enumerate(predictions)
+                     if index not in decisions or index in kept)
+    return TitleSelection(elements, tuple(decisions[index] for index in sorted(decisions)))
+
+
 def select_titles(predictions: Sequence[Element], scopes: Sequence[DisplayScope],
-                  *, exclusions: Sequence[Box] = ()) -> TitleSelection:
+                  *, exclusions: Sequence[Box] = (), retain_unassigned: bool = False) -> TitleSelection:
     """Select one scored native title per verified scope before recognition."""
     contours = {scope.display_id: np.asarray(scope.polygon, dtype=np.float32) for scope in scopes}
     if len(contours) != len(scopes):
@@ -247,6 +317,17 @@ def select_titles(predictions: Sequence[Element], scopes: Sequence[DisplayScope]
             status = "selected" if index == winner else "duplicate_title"
             decisions[index] = TitleDecision(index, status, display_id, (display_id,))
         selected[winner] = replace(predictions[winner], display_id=display_id)
+
+    if retain_unassigned:
+        indices = [index for index, decision in decisions.items()
+                   if decision.status in {"no_display_scope", "ambiguous_scope", "unassigned_scope", "outside_display"}]
+        fallback = select_unassigned_titles([predictions[index] for index in indices])
+        for item in fallback.decisions:
+            index = indices[item.prediction_index]
+            if item.status == "selected":
+                selected[index] = replace(predictions[index], display_id=None)
+            if item.status != "selected" or decisions[index].status != "ambiguous_scope":
+                decisions[index] = replace(item, prediction_index=index)
 
     elements = tuple(selected.get(index, element) for index, element in enumerate(predictions)
                      if index not in decisions or index in selected)

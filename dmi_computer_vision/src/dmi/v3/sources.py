@@ -49,6 +49,10 @@ class Source:
                     "timestamp_basis": "local_receipt"}
         return {"kind": "remote_bridge", "url": self.address, "timestamp_basis": "bridge_age_adjusted_receipt"}
 
+    def calibration_source_id(self) -> str:
+        address = Path(self.address).expanduser().resolve() if self.kind == "file" else self.address
+        return f"{self.kind}:{address}"
+
 
 class RecordedFrames:
     """Sequential presentation-time selection with one grabbed frame of lookahead."""

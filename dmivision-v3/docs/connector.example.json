@@ -1,0 +1,29 @@
+{
+  "mdp": "ws://127.0.0.1:8000",
+  "connector": "dmivision-v3",
+  "description": "DMI Vision V3",
+  "vision": {
+    "source": "file",
+    "file": "recordings/dmi.mp4",
+    "output_dir": "captures",
+    "detector": "models/best_yolo26n.pt",
+    "ocr_models": "models/paddle",
+    "profile_database": "../data/monitor-profiles.sqlite3",
+    "alignment_change_threshold_mm": 5.0,
+    "calibration_setup": {
+      "id": "recorded-demo",
+      "camera_id": "recorded-camera",
+      "source_id": "file:/absolute/path/to/recordings/dmi.mp4",
+      "physical_frame": {
+        "id": "display-mm",
+        "origin": "upper-left physical reference",
+        "x_direction": "right",
+        "y_direction": "down"
+      },
+      "resolution": [2304, 1728],
+      "crop": null,
+      "zoom": 1,
+      "lens_id": "recorded-lens"
+    }
+  }
+}

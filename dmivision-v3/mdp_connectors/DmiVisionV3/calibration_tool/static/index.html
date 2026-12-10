@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Calibration Manager | DMI Vision</title>
+  <link rel="stylesheet" href="assets/tool.css">
+  <script type="module" src="assets/tool.js"></script>
+</head>
+<body>
+<header class="masthead">
+  <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>DMI Vision</span></div>
+  <p id="models" class="readiness" role="status" data-state="waiting">Checking setup</p>
+</header>
+<main>
+  <div class="page-title"><h1>Calibration Manager</h1><p id="current-monitor">Select a monitor to begin.</p></div>
+  <nav class="steps" aria-label="Calibration steps">
+    <button type="button" data-step="monitor" aria-current="step"><span>1</span> Setup</button>
+    <button type="button" data-step="measure"><span>2</span> Measure</button>
+    <button type="button" data-step="validate"><span>3</span> Validate</button>
+  </nav>
+  <p id="status" role="status" aria-live="polite"></p>
+  <div class="workspace" id="workspace">
+    <section class="viewer" aria-label="Image workspace">
+      <div class="viewer-head"><h2>Image workspace</h2><output id="image-count">0 images</output></div>
+      <div class="viewer-tools">
+        <label>Frame <select id="frames"></select></label>
+        <div class="zoom"><label>Zoom <input id="zoom" type="range" min="1" max="4" value="1" step=".25"></label><output id="zoom-level">100%</output></div>
+        <p id="image-action" class="muted"></p>
+      </div>
+      <div id="viewport" class="viewport">
+        <div id="empty-view" class="empty-view"><span class="frame-mark" aria-hidden="true"></span><strong>No images uploaded</strong><span>Upload original PNG or JPEG images to begin.</span></div>
+        <canvas id="canvas" width="960" height="540" aria-label="Reference frame and detected elements" hidden></canvas>
+      </div>
+    </section>
+    <section class="inspector" aria-label="Calibration controls">
+      <div data-panel="monitor">
+        <h2>Monitor and images</h2>
+        <div class="stack">
+          <label>Monitor <select id="registry"></select></label>
+          <div class="display-control" id="display-control" hidden><label>Display <select id="displays"></select></label></div>
+          <label class="upload">Upload images <input id="uploads" type="file" accept="image/png,image/jpeg" multiple></label>
+          <p class="muted">Use original PNG or JPEG images of different screens from the same fixed setup.</p>
+        </div>
+        <details id="profile-editor" hidden>
+          <summary>Monitor boundary</summary>
+          <p class="muted">Upload a frame first. Mark the display corners in perimeter order.</p>
+          <button type="button" id="mark-boundary">Mark display corners</button>
+          <form id="layout" class="stack">
+            <label>Monitor name <input id="profile-name" required maxlength="128"></label>
+            <details>
+              <summary>Profile and display IDs</summary>
+              <label>Profile ID <input id="profile-id" pattern="[a-z][a-z0-9_\-]{0,63}"></label>
+              <label>Display ID <input id="display-id" pattern="[a-z][a-z0-9_\-]{0,63}"></label>
+              <label class="check"><input id="primary" type="checkbox"> Primary display</label>
+              <button id="new-display" type="button" hidden>Add another display</button>
+            </details>
+            <div class="row"><output id="boundary-count" class="muted"></output><button id="clear-boundary" type="button" class="quiet" hidden>Clear corners</button></div>
+            <button type="submit">Save display boundary</button>
+          </form>
+        </details>
+        <details id="saved-calibrations" hidden>
+          <summary>Saved calibrations</summary>
+          <div id="history" class="history"></div>
+        </details>
+        <details id="manage-images" hidden>
+          <summary>Manage images</summary>
+          <button id="remove-frame" type="button" class="quiet">Remove selected image</button>
+        </details>
+        <button type="button" class="primary next" data-go="measure">Continue to measurements <span aria-hidden="true">→</span></button>
+      </div>
+      <div data-panel="measure" hidden>
+        <h2>Measure reference points</h2>
+        <p class="muted">Select a detected box on the image and enter its measured X and Y in millimetres. Spread points across the display.</p>
+        <form id="reference" class="stack">
+          <label>Point purpose <select id="role"><option value="fit">Calibration point</option><option value="check">Independent validation point</option></select></label>
+          <div class="pair">
+            <label>Measured X <span class="unit">mm</span><input id="mmx" type="number" step="any" required></label>
+            <label>Measured Y <span class="unit">mm</span><input id="mmy" type="number" step="any" required></label>
+          </div>
+          <details id="precision">
+            <summary>Choose or refine image point</summary>
+            <label>Detected element <select id="elements"></select></label>
+            <div class="pair">
+              <label>Pixel X <input id="px" type="number" step="any"></label>
+              <label>Pixel Y <input id="py" type="number" step="any"></label>
+            </div>
+            <button id="manual-centre" type="button" class="quiet">Set centre on image</button>
+          </details>
+          <div class="row"><button id="save-point" class="primary">Add point</button><button id="new-point" type="button" class="quiet" hidden>Cancel edit</button></div>
+        </form>
+        <div class="progress"><div><i class="dot fit"></i><span id="fit-progress">0 calibration</span></div><div><i class="dot check-marker"></i><span id="check-progress">0 validation</span></div></div>
+        <p class="muted">Add at least 4 calibration and 3 validation points.</p>
+        <button type="button" class="primary next" data-go="validate">Continue to validation <span aria-hidden="true">→</span></button>
+      </div>
+      <div data-panel="validate" hidden>
+        <h2>Validate calibration</h2>
+        <p class="muted">Mark four well-spread, textured landmarks in one image. They must be fixed to the measured plane and visible across every measurement image.</p>
+        <form id="evaluate" class="stack">
+          <div class="row"><output id="landmark-count"></output><button type="button" id="clear-landmarks" class="quiet" hidden>Clear landmarks</button></div>
+          <label class="check"><input id="fixed" type="checkbox" required> I verified the camera setup, physical reference and fixed landmarks.</label>
+          <details>
+            <summary>Accuracy settings</summary>
+            <label>Maximum evaluation error (mm) <input id="threshold" type="number" min=".01" step="any" value="5" required></label>
+            <p id="operational" class="muted"></p><p id="alignment" class="muted"></p>
+          </details>
+          <button class="primary">Evaluate and save result</button>
+        </form>
+        <div id="result" class="result" aria-live="polite" hidden>
+          <strong id="result-status"></strong>
+          <p id="details" class="muted"></p>
+          <details><summary>Validation measurements</summary><dl id="metrics"></dl></details>
+        </div>
+      </div>
+    </section>
+    <details id="measurements" class="measurements" hidden>
+      <summary>Review added points</summary>
+      <div class="row heading"><output id="point-count"></output><button type="button" id="clear-points" class="quiet">Clear measurements</button></div>
+      <div class="table-wrap">
+        <table><thead><tr><th>Frame</th><th>Purpose</th><th>Pixel X, Y</th><th>Measured X, Y (mm)</th><th>Error (mm)</th><th>Actions</th></tr></thead><tbody id="points"></tbody></table>
+      </div>
+    </details>
+  </div>
+  <details class="setup"><summary>Camera and coordinate setup</summary><p id="setup">Checking connector setup…</p></details>
+</main>
+</body>
+</html>
