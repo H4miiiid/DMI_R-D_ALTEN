@@ -1,6 +1,6 @@
 # DMI Vision V3 single-environment candidate
 
-The 3.1.0rc4 candidate runs YOLO26n and the PP-OCRv6 Tiny worker in one CPython
+The 3.1.0rc6 candidate runs YOLO26n and the PP-OCRv6 Tiny worker in one CPython
 3.13 environment. It uses NumPy 2.3.5, PyYAML 6.0.2 and a single OpenCV
 provider, opencv-contrib-python 4.10.0.84. OCR keeps its process boundary and
 starts with the runtime's interpreter. Existing configurations can still name
@@ -157,8 +157,9 @@ python -m mdp_connectors.DmiVisionV3.calibration_tool --config /path/to/connecto
 
 Open `http://127.0.0.1:8765/` and stop the process with Ctrl+C. The manager
 reads `vision.calibration_setup` and resolves the model and SQLite paths from
-the same configuration used by Avvia. The setup must describe the configured
-source and original camera image dimensions. Use a separate config and
+the same configuration used by Avvia. Uploaded images can be inspected at
+different sizes. To save a calibration, use images from the configured
+source at its native resolution. Use a separate config and
 database for practice or regression tests. Use a registered monitor's name or
 ID with Avvia. The existing SENSE and TWINS names remain legacy selectors.
 

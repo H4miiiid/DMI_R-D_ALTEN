@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="dark">
   <title>Calibration Manager | DMI Vision</title>
   <link rel="stylesheet" href="assets/tool.css">
   <script type="module" src="assets/tool.js"></script>
@@ -40,7 +40,8 @@
         <div class="stack">
           <label>Monitor <select id="registry"></select></label>
           <div class="display-control" id="display-control" hidden><label>Display <select id="displays"></select></label></div>
-          <label class="upload">Upload images <input id="uploads" type="file" accept="image/png,image/jpeg" multiple></label>
+          <label class="upload">Upload images <input id="uploads" type="file" accept="image/png,image/jpeg" aria-describedby="required-size" multiple></label>
+          <p id="required-size" class="frame-size">Checking camera setup…</p>
           <p class="muted">Use original PNG or JPEG images of different screens from the same fixed setup.</p>
         </div>
         <details id="profile-editor" hidden>
@@ -60,7 +61,7 @@
             <button type="submit">Save display boundary</button>
           </form>
         </details>
-        <details id="saved-calibrations" hidden>
+        <details id="saved-calibrations">
           <summary>Saved calibrations</summary>
           <div id="history" class="history"></div>
         </details>
@@ -73,6 +74,8 @@
       <div data-panel="measure" hidden>
         <h2>Measure reference points</h2>
         <p class="muted">Select a detected box on the image and enter its measured X and Y in millimetres. Spread points across the display.</p>
+        <label>Detected elements in this frame <select id="elements" aria-describedby="element-frame"></select></label>
+        <p id="element-frame" class="muted"></p>
         <form id="reference" class="stack">
           <label>Point purpose <select id="role"><option value="fit">Calibration point</option><option value="check">Independent validation point</option></select></label>
           <div class="pair">
@@ -80,8 +83,7 @@
             <label>Measured Y <span class="unit">mm</span><input id="mmy" type="number" step="any" required></label>
           </div>
           <details id="precision">
-            <summary>Choose or refine image point</summary>
-            <label>Detected element <select id="elements"></select></label>
+            <summary>Refine image point</summary>
             <div class="pair">
               <label>Pixel X <input id="px" type="number" step="any"></label>
               <label>Pixel Y <input id="py" type="number" step="any"></label>

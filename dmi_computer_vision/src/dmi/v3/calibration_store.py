@@ -154,6 +154,22 @@ class CalibrationStore:
             return tuple({"id": revision, **json.loads(payload)} for revision, payload in rows
                          if sha256(payload.encode()).hexdigest() == revision)
 
+    def recent(self, *, limit=100):
+        """List recent revisions with their registered monitor names across setups."""
+        if not self.profiles.path.exists():
+            return ()
+        with closing(sqlite3.connect(self.profiles.path.resolve().as_uri() + "?mode=ro", uri=True,
+                                     timeout=.25)) as db:
+            if not _has_calibrations(db):
+                return ()
+            rows = db.execute(
+                "SELECT c.id, p.id, p.name, c.display, c.document FROM calibrations c "
+                "JOIN profiles p ON p.id = c.profile ORDER BY c.rowid DESC LIMIT ?", (limit,),
+            )
+            return tuple((monitor_id, name, display_id, {"id": revision, **json.loads(payload)})
+                         for revision, monitor_id, name, display_id, payload in rows
+                         if sha256(payload.encode()).hexdigest() == revision)
+
     def _append(self, profile, display_id, setup_id, status, document):
         payload = _encoded(document)
         revision = sha256(payload.encode()).hexdigest()

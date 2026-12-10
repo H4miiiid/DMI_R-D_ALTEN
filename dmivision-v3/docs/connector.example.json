@@ -9,6 +9,7 @@
     "detector": "models/best_yolo26n.pt",
     "ocr_models": "models/paddle",
     "profile_database": "../data/monitor-profiles.sqlite3",
+    "icon_library_directory": "../data/icon-library",
     "alignment_change_threshold_mm": 5.0,
     "calibration_setup": {
       "id": "recorded-demo",

@@ -32,13 +32,18 @@ cd connector
 ../.venv/bin/python -m mdp_connectors.DmiVisionV3.calibration_tool --config connector.json --port 8765
 ```
 
-Set `vision.file`, `vision.calibration_setup.source_id` and the native image
-dimensions in the copied configuration before launching the last command.
+Set `vision.file` for recorded connector checks. To save calibrations, set
+`vision.calibration_setup.source_id` and `vision.calibration_setup.resolution`
+to match the actual capture source and native image dimensions. The tool can
+inspect uploaded images at different sizes while a calibration setup is absent.
 Open `http://127.0.0.1:8765/` and stop with Ctrl+C. Both the connector and
 the tool open the same `vision.profile_database` file. Keep that setting
 pointing to the same writable, persistent location. Use one environment for
 the tool, connector and OCR worker. The installation uses pip. uv is used
 for development and resolution.
+
+The connector entry point uses the MDP host's `mdp_link` SDK. The local
+Calibration Manager launcher runs with the packaged Python dependencies.
 
 To reproduce the development environment from the extracted source, copy
 `lock/uv.lock` to `source/uv.lock` and the derived
@@ -89,3 +94,21 @@ adding host registration. Confirm:
 Once the contract is available, add the host-specific registration at the
 connector boundary and verify launch, stop, shared database access and
 recorded Avvia, Ferma and Verifica in Main. The Calibration Manager workflow uses image uploads.
+
+## Unknown Icon Review
+
+Use the connector environment and configuration to launch the local review tool
+from the extracted connector directory.
+
+```sh
+../.venv/bin/python -m mdp_connectors.DmiVisionV3.icon_review_tool --config connector.json --port 8766
+```
+
+Open `http://127.0.0.1:8766/`. Set `vision.icon_library_directory` to a
+writable, persistent folder shared by the connector and tool. The default is
+`icon-library` beside the connector configuration. The folder contains
+`review.sqlite3` and `dataset/<monitor>/<colour>/<label>.png`. Keep both
+together when backing up the library. Existing standalone enrollment
+directories remain usable by the runtime. Hand-copied PNGs are outside the
+tool's approval index. The MDP Main registration and dynamic Icona picker
+require the updated host SDK.

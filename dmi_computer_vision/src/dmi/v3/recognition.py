@@ -166,10 +166,31 @@ def _solid_triangle(prepared: np.ndarray) -> bool:
 
 
 def icon_assets(root: Path = ASSET_DIRECTORY) -> tuple[Path, ...]:
+    # Keep the qualified V3 inventory and labels when the shared assets have
+    # been moved into the per-monitor layout.
+    if not (root / "settings.bmp").is_file() and (root / "sense/white_labels/settings.bmp").is_file():
+        white = root / "sense/white_labels"
+        yellow = root / "sense/yellow_labels"
+        return tuple([white / f"level_{n}.bmp" for n in range(3)]
+                     + [white / f"MO_{n:02}.bmp" for n in (1, 6, 7, 9, 14, 16, 19, 21)]
+                     + [yellow / f"MO_{n:02}.bmp" for n in (2, 5, 8, 10, 15, 17, 20, 22)]
+                     + [white / "power.bmp", white / "settings.bmp"]
+                     + [white / f"{name}.bmp" for name in sorted(V3_NAVIGATION_ICONS)])
     assets = sorted(root.glob("levels/*.bmp")) + sorted(root.glob("modes/*/*.bmp"))
     assets += [root / "modes/power.bmp", root / "settings.bmp"]
     assets.extend(path for path in sorted(root.glob("*.bmp")) if path.stem in V3_NAVIGATION_ICONS)
     return tuple(assets)
+
+
+def icon_id(path: Path) -> str:
+    if path.parent.name == "white_labels" and path.stem in ("level_0", "level_1", "level_2"):
+        return f"level{path.stem[-1]}_icon"
+    return path.stem
+
+
+def enrolled_glyph(image, color):
+    glyph = _clear_glyph(tuple(_glyphs(image, include_red=True))) if image is not None else None
+    return glyph if glyph is not None and glyph.color == color else None
 
 
 def _glyphs(crop: np.ndarray, *, include_red: bool) -> Iterator[IconGlyph]:
@@ -221,11 +242,11 @@ class IconMatcher:
         self.templates = {color: [] for color in ICON_COLORS}
         self.enrolled = {color: [] for color in ICON_COLORS}
         self.enrollment_errors: list[dict[str, str]] = []
-        built_in_ids = {path.stem.casefold() for path in assets}
+        built_in_ids = {icon_id(path).casefold() for path in assets}
         if len(built_in_ids) != len(assets):
             raise ValueError("V3 icon template stems must be unique")
         for path in assets:
-            color = "yellow" if path.parent.name == "box_16" else "neutral"
+            color = "yellow" if path.parent.name in {"box_16", "yellow_labels"} else "neutral"
             if color == "yellow":
                 image = cv2.imread(str(path))
                 if image is None:
@@ -235,14 +256,26 @@ class IconMatcher:
                 mask = _asset_mask(path)
             if not mask.any():
                 raise ValueError(f"Empty V3 icon asset: {path}")
-            self.templates[color].append((path.stem, _aspect(mask), _variants(mask)))
+            self.templates[color].append((icon_id(path), _aspect(mask), _variants(mask)))
         if enrollment_directory is not None:
             self._load_enrolled(enrollment_directory, built_in_ids)
 
     def _load_enrolled(self, directory: Path, built_in_ids: set[str]) -> None:
         candidates = [path for color in ICON_COLORS for path in sorted((directory / color).glob("*.png"))]
-        counts = Counter(path.stem.casefold() for path in candidates)
-        for path in candidates:
+        self._load_enrolled_paths(candidates, built_in_ids)
+
+    def with_approved(self, paths):
+        matcher = object.__new__(type(self))
+        matcher.assets = self.assets
+        matcher.templates = self.templates
+        matcher.enrolled = {color: [] for color in ICON_COLORS}
+        matcher.enrollment_errors = []
+        matcher._load_enrolled_paths(paths, {icon_id(path).casefold() for path in self.assets})
+        return matcher
+
+    def _load_enrolled_paths(self, paths, built_in_ids):
+        counts = Counter(path.stem.casefold() for path in paths)
+        for path in paths:
             color, label = path.parent.name, path.stem
             if label.casefold() in built_in_ids or counts[label.casefold()] > 1:
                 self.enrollment_errors.append({"path": str(path), "reason": "duplicate_id"})
@@ -254,8 +287,8 @@ class IconMatcher:
             if image is None:
                 self.enrollment_errors.append({"path": str(path), "reason": "unreadable_image"})
                 continue
-            glyph = _clear_glyph(tuple(_glyphs(image, include_red=True)))
-            if glyph is None or glyph.color != color:
+            glyph = enrolled_glyph(image, color)
+            if glyph is None:
                 self.enrollment_errors.append({"path": str(path), "reason": "ambiguous_or_incorrect_color"})
                 continue
             self.enrolled[color].append((label, glyph.aspect, _variants(glyph.mask)))

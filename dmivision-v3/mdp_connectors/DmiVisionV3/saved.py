@@ -2,9 +2,9 @@
 
 import unicodedata
 
-from dmi_vision_v3 import icon_assets
+from dmi_vision_v3 import icon_assets, icon_id
 
-ICON_NAMES = frozenset(path.stem for path in icon_assets() if path.is_file())
+ICON_NAMES = frozenset(icon_id(path) for path in icon_assets() if path.is_file())
 
 
 def normalize(text):
@@ -13,7 +13,7 @@ def normalize(text):
 
 
 class Saved:
-    def __init__(self, snapshot):
+    def __init__(self, snapshot, enrolled_icons=()):
         self.rows = snapshot["elements"]
         if snapshot.get("schema_version") == 4:
             profile = snapshot.get("monitor_profile") or {}
@@ -27,9 +27,10 @@ class Saved:
         self.screen = next((row["name"] for row in self.rows if primary is not None
                             and row["class"] == "title" and row["display_id"] == primary and row["name"]), "")
         self.texts = tuple(value for row in self.rows if (value := self._text(row)))
+        icon_names = ICON_NAMES.union(enrolled_icons)
         self.icons = {value for row in self.rows
                       if (value := row["values"] if row["class"] == "box"
-                          else row["name"] if row["class"] == "button" else None) in ICON_NAMES}
+                          else row["name"] if row["class"] == "button" else None) in icon_names}
 
     @staticmethod
     def _text(row):

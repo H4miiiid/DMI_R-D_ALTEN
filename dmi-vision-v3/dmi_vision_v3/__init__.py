@@ -5,6 +5,7 @@ from importlib import import_module
 _MODULES = {
     "CaptureBusy": "capture", "CaptureCancelled": "capture", "CaptureResult": "capture",
     "jpeg_at_width": "preview", "thumbnail": "preview", "icon_assets": "recognition",
+    "icon_id": "recognition", "IconReview": "icon_review",
     "RuntimeConfig": "runtime", "VisionRuntime": "runtime", "Source": "sources",
     "MonitorProfiles": "monitor_profiles", "monitor_name": "monitor_profiles",
     "DisplayScope": "observations",
@@ -12,6 +13,7 @@ _MODULES = {
     "MAX_CHECK_ERROR_MM": "calibration",
     "fit_calibration": "calibration", "stable_reference": "calibration",
     "CalibrationSetup": "calibration_store", "CalibrationStore": "calibration_store",
+    "SenseProjector": "projection",
 }
 __all__ = list(_MODULES)
 

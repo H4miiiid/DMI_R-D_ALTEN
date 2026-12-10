@@ -57,5 +57,6 @@ def vision_options(section, base):
         calibration_setup=CalibrationSetup(**setup) if setup is not None else None,
         alignment_change_threshold_mm=section.get("alignment_change_threshold_mm", 5.0),
         legacy_sense_fixed_setup=section.get("legacy_sense_fixed_setup", False),
+        icon_library_directory=path(section.get("icon_library_directory", "icon-library")),
     )
     return source, path(section.get("output_dir", "captures")), config

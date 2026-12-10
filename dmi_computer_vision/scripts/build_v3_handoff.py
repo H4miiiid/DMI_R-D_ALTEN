@@ -15,7 +15,7 @@ from dmi_computer_vision.scripts.v3_i1_replay import LOCK, LOCK_SHA256
 from dmi_computer_vision.scripts.v3_i2_replay import QUALIFICATION
 from dmi_computer_vision.src.dmi.v3.adapters import V3_CHECKPOINT, V3_CHECKPOINT_SHA256
 from dmi_computer_vision.src.dmi.v3.paddle_worker import CROP_MODEL, CROP_MODEL_SHA256
-from dmi_computer_vision.src.dmi.v3.recognition import icon_assets
+from dmi_computer_vision.src.dmi.v3.recognition import ASSET_DIRECTORY, icon_assets, icon_id
 
 CONNECTOR = Path("dmivision-v3")
 PROJECT = Path("dmi-vision-v3")
@@ -29,7 +29,7 @@ VENDOR_FILES = [
     VISION / "shared/utils/image_ops.py",
     VISION / "shared/mode_observation.py",
     *(VISION / "v3" / f"{name}.py" for name in (
-        "adapters", "calibration", "calibration_store", "capture", "inventory", "locking", "monitor_profiles", "observations",
+        "adapters", "calibration", "calibration_store", "capture", "icon_review", "inventory", "locking", "monitor_profiles", "observations",
         "paddle_recognition", "paddle_worker", "preview",
         "projection", "recognition", "reduction", "runtime", "snapshot", "sources",
     )),
@@ -38,6 +38,11 @@ VENDOR_FILES = [
 ]
 CALIBRATION_TOOL_FILES = [
     "mdp_connectors/DmiVisionV3/calibration_tool/" + name for name in (
+        "__init__.py", "__main__.py", "app.py", "static/index.html", "static/tool.css", "static/tool.js",
+    )
+]
+ICON_REVIEW_TOOL_FILES = [
+    "mdp_connectors/DmiVisionV3/icon_review_tool/" + name for name in (
         "__init__.py", "__main__.py", "app.py", "static/index.html", "static/tool.css", "static/tool.js",
     )
 ]
@@ -80,7 +85,16 @@ def stage_runtime(directory, project=PROJECT):
             text = text.replace(f"from {namespace}.", f"from dmi_vision_v3._vendor.{namespace}.")
         destination.write_text(text, encoding="utf-8")
     for path in icon_assets():
-        target = vendor / path.relative_to(Path.cwd())
+        relative = path.relative_to(ASSET_DIRECTORY)
+        if relative.parts[0] == "sense":
+            name = icon_id(path) + ".bmp"
+            if name.startswith("level"):
+                relative = Path("levels") / name
+            elif name.startswith("MO_"):
+                relative = Path("modes") / ("box_16" if path.parent.name == "yellow_labels" else "box_14") / name
+            else:
+                relative = Path("modes", name) if name == "power.bmp" else Path(name)
+        target = vendor / ASSET_DIRECTORY.relative_to(Path.cwd()) / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, target)
 

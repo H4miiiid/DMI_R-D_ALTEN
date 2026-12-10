@@ -2,6 +2,7 @@
 
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
 from math import dist
@@ -20,7 +21,7 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field, FiniteFloat
 from starlette.concurrency import run_in_threadpool
 
-from dmi_vision_v3 import (CalibrationStore, Correspondence, MonitorProfiles, VisionRuntime,
+from dmi_vision_v3 import (CalibrationStore, Correspondence, MonitorProfiles, SenseProjector, VisionRuntime,
                            MAX_CHECK_ERROR_MM)
 
 
@@ -69,11 +70,14 @@ def _browser_write(x_calibration_request: Annotated[str | None, Header()] = None
         raise HTTPException(403, "Use the Calibration Manager interface")
 
 
-def _native_image(payload, resolution):
+def _native_image(payload):
     try:
         with Image.open(BytesIO(payload), formats=("PNG", "JPEG")) as image:
-            if image.size != resolution or image.width * image.height > MAX_PIXELS:
-                raise ValueError(f"Upload an original PNG or JPEG frame at {resolution[0]} × {resolution[1]} pixels")
+            resolution = image.size
+            if min(resolution) < 2:
+                raise ValueError("An image must be at least 2 × 2 px")
+            if image.width * image.height > MAX_PIXELS:
+                raise ValueError("The image exceeds the 9 megapixel limit")
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
         raise ValueError("Upload an original PNG or JPEG frame") from error
     image = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
@@ -96,10 +100,27 @@ def _reading(reading):
             "name": reading.name, "value": reading.values}
 
 
+def _saved_entry(doc, active_id):
+    result = doc.get("result", {})
+    maximum = result.get("metrics", {}).get("max_mm")
+    if doc.get("event") == "invalidated":
+        status = "Retired"
+    elif doc["id"] == active_id:
+        status = "Available for Avvia"
+    elif result.get("rejection_reason"):
+        status = "Rejected"
+    elif doc.get("operational", maximum is not None and maximum <= MAX_CHECK_ERROR_MM):
+        status = "Previous calibration"
+    else:
+        status = "Evaluation only"
+    return {"status": status, "created_at": doc["created_at"], "max_mm": maximum}
+
+
 def create_app(options, source_id, *, runtime=None):
     profiles = MonitorProfiles(options.profile_database)
     store = CalibrationStore(profiles)
-    setup = options.calibration_setup
+    configured_setup = options.calibration_setup
+    setup = configured_setup if configured_setup and configured_setup.source_id == source_id else None
     runtime = runtime if runtime is not None else VisionRuntime(options)
     images = {}
     operation = Lock()
@@ -124,8 +145,8 @@ def create_app(options, source_id, *, runtime=None):
         return JSONResponse({"detail": "Monitor database unavailable. Check its path and permissions."}, status_code=503)
 
     def require_setup():
-        if setup is None or setup.source_id != source_id:
-            raise HTTPException(409, "Configure calibration_setup for the current connector source before uploading")
+        if setup is None:
+            raise HTTPException(409, "Configure calibration_setup for the current connector source before saving a calibration")
         return setup
 
     def frame(frame_id):
@@ -144,12 +165,11 @@ def create_app(options, source_id, *, runtime=None):
 
     @app.get("/api/setup")
     def setup_info():
-        return {"setup": asdict(require_setup()), "operational_max_mm": MAX_CHECK_ERROR_MM,
+        return {"setup": asdict(setup) if setup else None, "operational_max_mm": MAX_CHECK_ERROR_MM,
                 "alignment_change_threshold_mm": options.alignment_change_threshold_mm}
 
     @app.post("/api/prepare", dependencies=[Depends(_browser_write)])
     def prepare():
-        require_setup()
         with operation:
             if not runtime.ready:
                 try:
@@ -177,22 +197,37 @@ def create_app(options, source_id, *, runtime=None):
             raise HTTPException(404, "Select a registered display")
         managed = store.active(profile, current_setup, source_id, options.alignment_change_threshold_mm)
         active = managed.records.get(display_id)
-        history = []
-        for doc in store.history(profile.id, display_id, current_setup.id, limit=10):
-            result = doc.get("result", {})
-            if doc.get("event") == "invalidated":
-                status = "Retired"
-            elif active and doc["id"] == active[0]:
-                status = "Available for Avvia"
-            elif result.get("rejection_reason"):
-                status = "Rejected"
-            elif doc.get("operational", result.get("metrics", {}).get("max_mm", float("inf")) <= MAX_CHECK_ERROR_MM):
-                status = "Previous calibration"
-            else:
-                status = "Evaluation only"
-            history.append({"status": status, "created_at": doc["created_at"],
-                            "max_mm": result.get("metrics", {}).get("max_mm")})
+        history = [_saved_entry(doc, active[0] if active else None)
+                   for doc in store.history(profile.id, display_id, current_setup.id, limit=10)]
         return {"available": active is not None, "history": history}
+
+    @app.get("/api/calibration-library")
+    def calibration_library():
+        groups = {}
+        active = {}
+        for monitor_id, name, display_id, doc in store.recent():
+            if monitor_id not in groups:
+                groups[monitor_id] = {"name": name, "entries": []}
+                profile = profiles.lookup(monitor_id)
+                active[monitor_id] = store.active(
+                    profile, setup, source_id, options.alignment_change_threshold_mm,
+                ).records if profile is not None else {}
+            record = active[monitor_id].get(display_id)
+            entry = _saved_entry(doc, record[0] if record else None)
+            groups[monitor_id]["entries"].append({"display": display_id, **entry})
+        try:
+            modified = options.sense_calibration.stat().st_mtime
+            sense = SenseProjector.load(options.sense_calibration)
+            if sense.calibration_id is not None:
+                title = "Legacy fixed-setup calibration"
+                if not options.legacy_sense_fixed_setup:
+                    title += " · disabled in connector"
+                groups["sense"] = {"name": "SENSE", "entries": [{
+                    "status": title, "file_modified_at": datetime.fromtimestamp(modified, timezone.utc).isoformat(),
+                }]}
+        except OSError:
+            pass
+        return sorted(groups.values(), key=lambda group: group["name"].casefold())
 
     @app.put("/api/profile", dependencies=[Depends(_browser_write)])
     def save_profile(layout: Layout):
@@ -202,7 +237,6 @@ def create_app(options, source_id, *, runtime=None):
 
     @app.post("/api/images", dependencies=[Depends(_browser_write)])
     async def upload(request: Request, profile_id: Name | None = None):
-        resolution = require_setup().resolution
         payload = bytearray()
         async for chunk in request.stream():
             if len(payload) + len(chunk) > MAX_BYTES:
@@ -211,11 +245,15 @@ def create_app(options, source_id, *, runtime=None):
 
         def analyze():
             with operation:
-                image = _native_image(payload, resolution)
-                frame_id = sha256(memoryview(image)).hexdigest()
+                image = _native_image(payload)
+                height, width = image.shape[:2]
+                digest = sha256(f"{width}x{height}:".encode())
+                digest.update(memoryview(image))
+                frame_id = digest.hexdigest()
                 if frame_id not in images and len(images) >= MAX_IMAGES:
                     raise HTTPException(409, "Remove an image before adding more")
-                profile = profiles.lookup(profile_id) if profile_id else None
+                calibration_size_matches = setup is not None and (width, height) == setup.resolution
+                profile = profiles.lookup(profile_id) if profile_id and calibration_size_matches else None
                 try:
                     if not runtime.ready:
                         runtime.prepare(warmup=False)
@@ -223,7 +261,8 @@ def create_app(options, source_id, *, runtime=None):
                 except TimeoutError as error:
                     raise HTTPException(504, str(error)) from error
                 images[frame_id] = image
-            return {"id": frame_id, "width": resolution[0], "height": resolution[1],
+            return {"id": frame_id, "width": width, "height": height,
+                    "calibration_size_matches": calibration_size_matches,
                     "elements": [_reading(item) for item in analysis.readings], "timing_ms": analysis.timing_ms}
 
         return await run_in_threadpool(analyze)
@@ -251,6 +290,9 @@ def create_app(options, source_id, *, runtime=None):
         with operation:
             source_frames = {item.frame: frame(item.frame) for item in draft.references}
             landmark_image = frame(draft.landmark_frame)
+        if any(image.shape[1::-1] != current_setup.resolution for image in (*source_frames.values(), landmark_image)):
+            width, height = current_setup.resolution
+            raise ValueError(f"Use {width} × {height} px images from the configured setup for all calibration points and landmarks")
         for index, item in enumerate(draft.references):
             for other_index, other in enumerate(draft.references[:index], start=1):
                 if dist(item.pixel, other.pixel) < 2 or dist(item.physical_mm, other.physical_mm) < .1:

@@ -6,11 +6,13 @@ import json
 import logging
 from pathlib import Path
 import signal as os_signal
+import sqlite3
 from threading import Event, Lock, Thread
 from time import monotonic
 
 from mdp_link import Component, ConfigError, Connector, action, error, ok, param, run, signal, state
-from dmi_vision_v3 import CaptureBusy, CaptureCancelled, VisionRuntime, icon_assets, jpeg_at_width, monitor_name, thumbnail
+from dmi_vision_v3 import (CaptureBusy, CaptureCancelled, IconReview, VisionRuntime, icon_assets, icon_id,
+                           jpeg_at_width, monitor_name, thumbnail)
 from .config import parse_vision
 from .saved import ICON_NAMES, Saved, normalize
 
@@ -30,9 +32,10 @@ class Vision(Component):
     capabilities = ["frame_capture"]
     polling_interval_ms = 200
 
-    def __init__(self, source, output, runtime, *, monitor_override=None):
+    def __init__(self, source, output, runtime, *, monitor_override=None, icon_review=None):
         self._source, self._output, self._runtime = source, output, runtime
         self._monitor_override = monitor_override
+        self._icon_review = icon_review
         self._lock = Lock()
         self._epoch = 0
         self._opened = False
@@ -186,7 +189,8 @@ class Vision(Component):
                     return ok("Cattura interrotta.")
                 if not result.path.is_file():
                     raise RuntimeError("Il JSON non e' stato salvato.")
-                self._saved, self._view = result, Saved(result.snapshot)
+                diagnostics = getattr(result, "diagnostics", {})
+                self._saved, self._view = result, Saved(result.snapshot, diagnostics.get("enrolled_icon_names", ()))
                 self._found, self._text = False, ""
                 if result.snapshot.get("failure"):
                     self._warning = result.snapshot["failure"]
@@ -201,6 +205,12 @@ class Vision(Component):
                         if epoch == self._epoch and self._saved is result:
                             self._warning = f"JSON salvato solo in locale: {exc}"
                     log.warning("V3 snapshot announcement: %s", exc)
+            scope = diagnostics.get("icon_review_scope")
+            if self._icon_review is not None and scope and not result.snapshot.get("failure"):
+                try:
+                    self._icon_review.queue_capture(result, scope)
+                except (OSError, sqlite3.Error) as exc:
+                    log.warning("V3 icon review queue: %s", exc)
             return ok(f"Risultato {result.snapshot['status']}: {result.path.name}")
         except CaptureCancelled:
             return ok("Cattura interrotta.")
@@ -296,7 +306,7 @@ def build(config_path, timing=None, *, runtime=None, thumbnails=True):
         except ValueError as exc:
             raise ConfigError(f"Vision.monitor_override: {exc}") from exc
     vision = Vision(source, output, runtime if runtime is not None else VisionRuntime(options),
-                    monitor_override=override)
+                    monitor_override=override, icon_review=IconReview(options.icon_library_directory))
     parameters = signature(Connector).parameters
     accepts_extra = any(p.kind == Parameter.VAR_KEYWORD for p in parameters.values())
     assets = {}
@@ -316,7 +326,7 @@ def build(config_path, timing=None, *, runtime=None, thumbnails=True):
         for path in icon_assets():
             try:
                 if (png := thumbnail(path)) is not None:
-                    connector.announce_file(Vision.name, png, name=f"thumb__icona__{path.stem}.png",
+                    connector.announce_file(Vision.name, png, name=f"thumb__icona__{icon_id(path)}.png",
                                             type="image/png", kind="file")
             except (ValueError, OSError) as exc:
                 log.warning("V3 thumbnail %s: %s", path.stem, exc)

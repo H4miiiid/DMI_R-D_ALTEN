@@ -1,0 +1,39 @@
+:root {
+  color-scheme: dark;
+  font: 15px/1.5 system-ui, sans-serif;
+  --text: #edf4fa;
+  --muted: #a4b6c8;
+  --line: #2b3c4d;
+  --accent: #c9f47a;
+  color: var(--text);
+  background: #090f17;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: radial-gradient(ellipse at 70% 0, #182938, transparent 38rem); min-height: 100vh; }
+header { padding: .9rem clamp(1rem, 4vw, 4rem); border-bottom: 1px solid var(--line); font-weight: 680; }
+main { margin: auto; max-width: 1050px; padding: clamp(1rem, 4vw, 2.8rem); }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(1.65rem, 4vw, 2.7rem); letter-spacing: -.05em; }
+h2 { font-size: 1rem; overflow-wrap: anywhere; }
+.heading, .actions { display: flex; align-items: center; justify-content: space-between; gap: .65rem; flex-wrap: wrap; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: .85rem; margin-top: 1rem; }
+aside, section, #empty { min-width: 0; padding: 1rem; background: #111b27; border: 1px solid var(--line); border-radius: 14px; }
+button, input { font: inherit; background: #0c1520; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: .48rem .7rem; }
+button { cursor: pointer; min-height: 40px; }
+button:hover { border-color: var(--muted); }
+button:disabled, input:disabled { opacity: .58; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.primary { background: var(--accent); color: #172510; border-color: var(--accent); font-weight: 670; }
+#status, #capture, #empty { color: var(--muted); }
+#status:not(:empty), #empty { margin-top: .75rem; }
+#status.error { color: #ffb6ac; }
+ul { padding: 0; margin: .7rem 0 0; list-style: none; display: grid; gap: .4rem; }
+li button { display: block; width: 100%; text-align: left; overflow-wrap: anywhere; }
+li button[aria-pressed=true] { border-color: var(--accent); background: #223327; }
+.preview { display: grid; place-items: center; min-height: 155px; margin: .8rem 0; padding: .65rem; border: 1px solid var(--line); border-radius: 9px; background: #080f18; }
+img { display: block; width: 100%; max-height: 270px; object-fit: contain; image-rendering: pixelated; }
+label { display: block; margin-bottom: .28rem; font-weight: 630; }
+input { width: 100%; }
+.actions { justify-content: flex-start; margin-top: .7rem; }
+@media (max-width: 590px) { .workspace { grid-template-columns: minmax(0, 1fr); } ul { max-height: 11rem; overflow: auto; } }

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dmi-vision-v3"
-version = "3.1.0rc4"
+version = "3.1.0rc6"
 description = "Observation-only DMI V3 capture runtime for MDP Link"
 readme = "README.md"
 requires-python = ">=3.13,<3.14"

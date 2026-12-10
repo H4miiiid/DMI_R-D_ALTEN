@@ -13,6 +13,7 @@ let currentFrame;
 let active = false;
 let measurementDisplay;
 let mode;
+let calibrationResolution;
 
 function setMode(next) {
   mode = next;
@@ -20,11 +21,16 @@ function setMode(next) {
     setup: "", reference: "Click a detected box", manual: "Click the new centre",
     boundary: "Click the display corners in order", landmark: "Click four fixed landmarks",
   }[next];
+  draw();
 }
 
 function openStep(next) {
-  if (next !== "monitor" && (!selectedDisplay() || !currentFrame)) {
-    message("Upload an image and select a monitor with a saved display boundary first.", true);
+  if (next !== "monitor" && !currentFrame) {
+    message("Upload an image to inspect its detections.", true);
+    return;
+  }
+  if (next === "validate" && !selectedDisplay()) {
+    message("Select a monitor with a saved display boundary before validating.", true);
     return;
   }
   for (const button of document.querySelectorAll("[data-step]")) {
@@ -101,6 +107,28 @@ function marker(point, color, label) {
   }
 }
 
+function drawDetections(elements) {
+  const selected = get("elements").selectedIndex - 1;
+  const scale = canvas.width / 960;
+  for (const [index, element] of elements.entries()) {
+    const [x1, y1, x2, y2] = element.box;
+    const color = index === selected ? "#c9f47a" : "#62caff";
+    context.strokeStyle = color;
+    context.lineWidth = scale * (index === selected ? 3 : 1.4);
+    context.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    marker(element.centre, color);
+    const number = String(index + 1);
+    context.font = `bold ${13 * scale}px system-ui`;
+    const width = Math.max(19 * scale, context.measureText(number).width + 8 * scale);
+    const x = Math.min(x1, canvas.width - width);
+    const y = Math.max(0, y1 - 18 * scale);
+    context.fillStyle = index === selected ? color : "#101c29";
+    context.fillRect(x, y, width, 18 * scale);
+    context.fillStyle = index === selected ? "#172510" : color;
+    context.fillText(number, x + 4 * scale, y + 13 * scale);
+  }
+}
+
 function draw() {
   context.clearRect(0, 0, canvas.width, canvas.height);
   if (!currentFrame) return;
@@ -115,15 +143,10 @@ function draw() {
     context.closePath();
     context.stroke();
   }
-  for (const element of currentFrame.elements) {
-    const [x1, y1, x2, y2] = element.box;
-    context.strokeStyle = "#62caff";
-    context.strokeRect(x1, y1, x2 - x1, y2 - y1);
-    marker(element.centre, "#62caff");
-  }
+  if (mode === "setup" || mode === "reference" || mode === "manual") drawDetections(currentFrame.elements);
   boundary.forEach((point, index) => marker(point, "#76ddcb", String(index + 1)));
   points.forEach((item, index) => {
-    if (item.frame === currentFrame.id) marker(item.pixel, item.role === "fit" ? "#b4f08c" : "#f8bf68", String(index + 1));
+    if (item.frame === currentFrame.id) marker(item.pixel, item.role === "fit" ? "#b4f08c" : "#f8bf68", `P${index + 1}`);
   });
   if (landmarkFrame === currentFrame.id) landmarks.forEach((point, index) => marker(point, "#f5a8e6", `L${index + 1}`));
   if (get("px").value !== "" && get("py").value !== "") {
@@ -146,10 +169,17 @@ function chooseFrame(id) {
     canvas.width = currentFrame.width;
     canvas.height = currentFrame.height;
   }
-  get("elements").replaceChildren(option("Choose an element", ""), ...(currentFrame?.elements ?? []).map(
-    (item, index) => option([item.kind, item.name, item.value].filter(Boolean).join(" · ") +
+  const elements = currentFrame?.elements ?? [];
+  get("elements").replaceChildren(option(elements.length ? "Choose a box" : "No detected boxes", ""), ...elements.map(
+    (item, index) => option(`Box ${index + 1} · ` + [item.kind, item.name, item.value].filter(Boolean).join(" · ") +
       ` (${item.centre.map(num => num.toFixed(1)).join(", ")})`, index)));
-  get("image-count").textContent = `${frames.length} image${frames.length === 1 ? "" : "s"}`;
+  get("elements").disabled = !elements.length;
+  const frameInfo = currentFrame ? [currentFrame.label, `${elements.length} detected boxes`] : [];
+  if (currentFrame && !currentFrame.calibration_size_matches) {
+    frameInfo.push(calibrationResolution ? `Calibration uses ${calibrationResolution} px` : "Configure a setup to save points");
+  }
+  get("element-frame").textContent = frameInfo.join(" · ");
+  get("image-count").textContent = currentFrame ? `${currentFrame.width} × ${currentFrame.height} px` : "0 images";
   get("manage-images").hidden = !frames.length;
   updateMarkers();
 }
@@ -174,7 +204,6 @@ function updateProfile(next, displayId) {
   get("display-control").hidden = next.displays.length !== 2;
   get("profile-editor").hidden = false;
   get("profile-editor").open = !next.displays.length;
-  get("saved-calibrations").hidden = !next.displays.length;
   get("new-display").hidden = next.displays.length !== 1;
   get("displays").replaceChildren(...next.displays.map(display => option(display.id, display.id)));
   if (!next.displays.length) get("displays").append(option("Register a display boundary", ""));
@@ -189,7 +218,6 @@ function selectDisplay() {
   boundary = [];
   clearResult();
   updateMarkers();
-  if (get("saved-calibrations").open) refreshHistory();
 }
 
 async function refreshRegistry(selected = "") {
@@ -203,28 +231,37 @@ async function refreshRegistry(selected = "") {
 
 async function refreshHistory() {
   const container = get("history");
-  const selection = selectedDisplay();
-  container.textContent = selection ? "Loading recent results…" : "Select a registered display to see its saved calibrations.";
-  if (!selection) return;
-  const params = new URLSearchParams({profile_id: profile.id, display_id: get("displays").value});
+  container.textContent = "Loading saved calibrations…";
   try {
-    const data = await api(`api/calibrations?${params}`);
-    if (selection !== selectedDisplay()) return;
-    const status = document.createElement("p");
-    status.textContent = data.available ? "A calibration is available for this setup." : "No operational calibration for this setup.";
-    container.replaceChildren(status, ...data.history.map(item => {
-      const row = document.createElement("div");
-      row.className = "entry";
-      const label = document.createElement("strong");
-      label.textContent = item.status;
-      const summary = document.createElement("span");
-      summary.textContent = [new Date(item.created_at).toLocaleDateString(),
-        item.max_mm == null ? "" : `Max ${item.max_mm.toFixed(2)} mm`].filter(Boolean).join(" · ");
-      row.append(label, summary);
-      return row;
+    const groups = await api("api/calibration-library");
+    if (!groups.length) {
+      container.textContent = "No saved calibrations.";
+      return;
+    }
+    container.replaceChildren(...groups.map(group => {
+      const section = document.createElement("section");
+      const heading = document.createElement("h3");
+      heading.textContent = group.name;
+      section.append(heading);
+      for (const entry of group.entries) {
+        const row = document.createElement("div");
+        row.className = "entry";
+        const time = document.createElement("time");
+        time.dateTime = entry.created_at ?? entry.file_modified_at;
+        const date = new Date(time.dateTime).toLocaleString(undefined, {
+          day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+        });
+        time.textContent = entry.file_modified_at ? `File modified ${date}` : date;
+        const summary = document.createElement("span");
+        summary.textContent = [entry.display, entry.status,
+          entry.max_mm == null ? "" : `Max ${entry.max_mm.toFixed(2)} mm`].filter(Boolean).join(" · ");
+        row.append(time, summary);
+        section.append(row);
+      }
+      return section;
     }));
   } catch (error) {
-    if (selection === selectedDisplay()) container.textContent = error.message;
+    container.textContent = error.message;
   }
 }
 
@@ -236,6 +273,7 @@ function setPixel([x, y]) {
 
 function resetPoint() {
   selectedPoint = -1;
+  get("elements").selectedIndex = 0;
   get("save-point").textContent = "Add point";
   get("new-point").hidden = true;
 }
@@ -338,9 +376,23 @@ listen("zoom", "input", event => {
   get("zoom-level").textContent = zoom;
 });
 listen("elements", "change", event => {
-  if (currentFrame && event.target.value !== "") setPixel(currentFrame.elements[Number(event.target.value)].centre);
+  if (currentFrame && event.target.value !== "") {
+    setPixel(currentFrame.elements[Number(event.target.value)].centre);
+  } else {
+    get("px").value = "";
+    get("py").value = "";
+    draw();
+  }
 });
 for (const id of ["px", "py"]) listen(id, "input", draw);
+
+function canUseCalibrationFrame() {
+  if (currentFrame?.calibration_size_matches) return true;
+  message(calibrationResolution
+    ? `For calibration, use a ${calibrationResolution} px image from the configured camera setup.`
+    : "Configure a calibration setup for this camera before adding measurements.", true);
+  return false;
+}
 
 canvas.addEventListener("click", event => {
   if (!currentFrame || active) return;
@@ -354,6 +406,7 @@ canvas.addEventListener("click", event => {
       if (boundary.length < 16) boundary.push(point);
       break;
     case "landmark":
+      if (!canUseCalibrationFrame()) return;
       if (landmarkFrame && landmarkFrame !== currentFrame.id) {
         message("Mark all four landmarks on the same frame. Clear the selection to change frames.", true);
         return;
@@ -396,8 +449,6 @@ listen("registry", "change", event => action(async () => {
     get("displays").replaceChildren();
     get("new-display").hidden = true;
     get("current-monitor").textContent = "Registering a new monitor";
-    get("saved-calibrations").hidden = true;
-    get("saved-calibrations").open = false;
     get("profile-editor").hidden = false;
     get("profile-editor").open = true;
     boundary = [];
@@ -461,6 +512,7 @@ listen("reference", "submit", event => {
   event.preventDefault();
   if (active) return;
   if (!currentFrame) return message("Upload a reference image first.", true);
+  if (!canUseCalibrationFrame()) return;
   const display = selectedDisplay();
   if (!display) return message("Load or save the monitor's display boundary first.", true);
   if (points.length && measurementDisplay !== display) {
@@ -550,10 +602,21 @@ chooseFrame("");
 showPoints();
 refreshRegistry().catch(error => message(error.message, true));
 action(async () => {
-  const data = await api("api/setup");
+  const data = await api("api/setup").catch(error => {
+    get("required-size").textContent = "Camera setup could not be loaded.";
+    get("models").textContent = "Setup required";
+    get("models").dataset.state = "error";
+    throw error;
+  });
   const setup = data.setup;
-  get("setup").textContent = `${setup.id} · ${setup.resolution.join(" × ")} · ${setup.physical_frame.id} ` +
-    `(${setup.physical_frame.origin}, X ${setup.physical_frame.x_direction}, Y ${setup.physical_frame.y_direction})`;
+  calibrationResolution = setup?.resolution.join(" × ");
+  get("required-size").textContent = calibrationResolution
+    ? `Detection supports different image sizes. For this calibration setup, use ${calibrationResolution} px.`
+    : "Detection supports different image sizes. Set up a camera before saving a calibration.";
+  get("setup").textContent = setup
+    ? `${setup.id} · ${calibrationResolution} px · ${setup.physical_frame.id} ` +
+      `(${setup.physical_frame.origin}, X ${setup.physical_frame.x_direction}, Y ${setup.physical_frame.y_direction})`
+    : "No calibration setup for the configured source.";
   get("operational").textContent = `Avvia uses calibrations within the existing ${data.operational_max_mm} mm operational accuracy limit.`;
   get("alignment").textContent = `Alignment-change threshold: ${data.alignment_change_threshold_mm} mm, set in connector configuration.`;
   get("models").textContent = "Preparing recognition models…";

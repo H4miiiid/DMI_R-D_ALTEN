@@ -14,6 +14,7 @@ import numpy as np
 from .adapters import V3_CHECKPOINT_SHA256, load_v3_detector
 from .calibration_store import CalibrationSetup, CalibrationStore, DEFAULT_ALIGNMENT_CHANGE_MM, alignment_threshold
 from .capture import CaptureAnalyzer, CaptureBusy, CaptureCancelled, CaptureRunner
+from .icon_review import IconReview, monitor_scope
 from .monitor_profiles import DEFAULT_PROFILE_DATABASE, LEGACY_MONITORS, MonitorProfiles, monitor_name
 from .observations import Box
 from .paddle_worker import PaddleCropWorker
@@ -36,6 +37,7 @@ class RuntimeConfig:
     calibration_setup: CalibrationSetup | None = None
     alignment_change_threshold_mm: float = DEFAULT_ALIGNMENT_CHANGE_MM
     legacy_sense_fixed_setup: bool = False
+    icon_library_directory: Path | None = None
 
     def __post_init__(self):
         alignment_threshold(self.alignment_change_threshold_mm)
@@ -118,7 +120,17 @@ class VisionRuntime:
                                  "primary_display_id": profile.primary_display_id} if profile is not None else None),
                     "manual_layout": bool(profile and profile.displays),
                 }
+            scope = monitor_scope(requested, profile)
             analyzer = self._analyzer(monitor, profile, calibration)
+            library_error = None
+            if self.config.icon_library_directory is not None:
+                try:
+                    paths = IconReview(self.config.icon_library_directory).approved_paths(scope[0])
+                    if paths:
+                        recognizer = analyzer.recognizer
+                        analyzer.recognizer = CropRecognizer(recognizer.ocr, recognizer.icons.with_approved(paths))
+                except (OSError, sqlite3.Error) as error:
+                    library_error = str(error)
             detector, recognizer = analyzer.detector, analyzer.recognizer
             output.mkdir(parents=True, exist_ok=True)
             result = self._runner.run(lambda: open_frames(source, started), lambda: nullcontext(analyzer), output,
@@ -132,6 +144,11 @@ class VisionRuntime:
                 result.diagnostics["icon_enrollment_errors"] = recognizer.icons.enrollment_errors
             if profile_error is not None:
                 result.diagnostics["profile_error"] = profile_error
+            if library_error is not None:
+                result.diagnostics["icon_library_error"] = library_error
+            result.diagnostics["icon_review_scope"] = scope
+            result.diagnostics["enrolled_icon_names"] = [name for items in recognizer.icons.enrolled.values()
+                                                         for name, _, _ in items]
             return result
         finally:
             self._access.release()
